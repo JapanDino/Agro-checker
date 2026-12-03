@@ -813,7 +813,7 @@ function viewFarmToday(){
       (error?'<p role="status">Не удалось обновить очередь. Ниже показан предыдущий расчёт.</p>':'')+
       (daily?'<p>Суточная погода АгроМон по <strong>'+farmDate(daily.last_date)+'</strong> · '+daily.days_in_window+' из '+data.window_days+' суток в окне. В последний день '+farmValue(daily.min_c)+'…'+farmValue(daily.max_c)+' °C, осадки '+farmValue(daily.rain_mm)+' мм.</p>':'<p>Суточная погода хозяйства за этот период недоступна.</p>')+
       '<p class="hint">Почасовой ERA5 '+(data.hourly_last_date?'по <strong>'+farmDate(data.hourly_last_date)+'</strong> включительно · '+data.hourly_days_in_window+' из '+data.window_days+' полных суток в окне':'недоступен')+'.</p>'+
-      '</section></div>'+farmNextDayMinimum(data.next_day_minimum)+farmWetNight(data)+'<p><a href="/workstation/leaf-wetness">Посмотреть архив окон осмотра по полю №4</a></p>'+
+      '</section></div><field-outlook class="card block farm-seasons"></field-outlook>'+farmNextDayMinimum(data.next_day_minimum)+farmWetNight(data)+'<p><a href="/workstation/leaf-wetness">Посмотреть архив окон осмотра по полю №4</a></p>'+
       regional+farmWeatherTimeline(data.weather_timeline,data.date,data.min_date)+viewArchiveValidation(data)+
       (data.hourly_days_in_window?'<details class="card block farm-seasons farm-gap-group"><summary id="farm-weather-signals">Погодные сигналы по сектору · '+weatherSignals.length+'</summary><p class="hint">Погодная часть правил для озимых зерновых по ERA5. Оценка конкретного поля учитывает фазу и защиту посева.</p>'+
         (weatherSignals.length?'<ul class="farm-inspections">'+weatherSignals.map(signal=>'<li class="farm-inspection"><div class="farm-inspection-heading"><strong>'+farmDate(signal.date)+'</strong><span>'+esc(signal.disease)+'</span><b>'+(signal.full?'Погодный порог достигнут':'Близко к погодному порогу')+'</b></div><p>Влажные часы по ERA5: '+signal.wet_hours+' · средняя температура в эти часы '+farmValue(signal.mean_temp_c)+' °C</p></li>').join('')+'</ul>':'<p>За доступные полные сутки погодные условия не приблизились к порогам.</p>')+'</details>':'')+
@@ -821,6 +821,7 @@ function viewFarmToday(){
         Object.keys(farmStatus).map(status=>summary[status]?'<details id="parcels-'+status+'" class="farm-gap-group"><summary>'+farmStatus[status]+' · '+summary[status]+'</summary><ul class="farm-inspections">'+fields.filter(field=>field.status===status).map(farmInspectionRow).join('')+'</ul></details>':'').join('')+
         '<p><a class="btn btn-sm btn-secondary" href="/scouting#today">Открыть учёт хозяйства и загрузку данных узлов</a></p></section>':'');
   }
+  if(error && !data)content+='<field-outlook class="card block farm-seasons"></field-outlook>';
   return '<section class="view farm-overview" aria-labelledby="h-farm-today"><div class="head"><h1 id="h-farm-today">Обзор хозяйства</h1><div class="acts">'+fieldJournalLink(null,'Журнал осмотров')+
     '<button type="button" class="btn btn-secondary" data-act="refresh-farm-today">Обновить</button><button type="button" class="btn btn-ghost farm-sources-link" data-nav="data" aria-label="Источники данных" title="Источники данных">'+icon('data')+'<span>Источники данных</span></button></div></div>'+content+
     '<p><a href="'+field20Href+'">Утренний обход поля №20</a></p></section>';

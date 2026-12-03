@@ -15,13 +15,14 @@ from . import sensor_siting as siting
 from . import scouting_field_context
 from . import workstation_today
 from . import archive_inspections
-from . import leaf_wetness_report, next_day_minimum, wetness_pilot
+from . import field_outlook, leaf_wetness_report, next_day_minimum, wetness_pilot
 from .scouting_field_context import DEFAULT_DIRECTORY, farm_seasons, field_context, operation_image
 from .field_store import FieldStore, encoded
 from .local_http import LocalHTTPServer
 from .pipeline import ROOT
 
 WORKSTATION_FILES = {
+    '/workstation/field-outlook.js': ('field-outlook.js', 'text/javascript; charset=utf-8'),
     '/workstation/temperature-history.js': ('temperature-history.js', 'text/javascript; charset=utf-8'),
     '/workstation/wet-hours.js': ('wet-hours.js', 'text/javascript; charset=utf-8'),
     '/workstation/wetness-example.csv': ('wetness-example.csv', 'text/csv; charset=utf-8'),
@@ -40,17 +41,24 @@ WORKSTATION_FILES = {
 FIELD20_API = '/api/workstation/field20'
 FIELD20_TRAINING_API = FIELD20_API + '/training'
 MICROZONE_API = '/api/workstation/microzones'
-WORKSTATION_API = {'/api/workstation/farm-seasons', '/api/workstation/today', '/api/workstation/temperature-history',
+OUTLOOK_API = '/api/workstation/field-outlook'
+WORKSTATION_API = {'/api/workstation/farm-seasons', '/api/workstation/today', '/api/workstation/temperature-history', OUTLOOK_API,
                    FIELD20_API + '/morning', FIELD20_TRAINING_API + '/morning', MICROZONE_API}
 FIELD20_WRITES = {prefix + action for prefix in (FIELD20_API, FIELD20_TRAINING_API)
                   for action in ('/issues', '/inspections')}
-WORKSTATION_WRITES = FIELD20_WRITES | {MICROZONE_API}
+WORKSTATION_WRITES = FIELD20_WRITES | {MICROZONE_API, OUTLOOK_API+'/refresh'}
 FARM_IMPORTS = {'/api/scouting/records/preview': risk.records_preview,
                 '/api/scouting/records': risk.save_records,
                 '/api/scouting/sensor-series': risk.save_sensor_series}
 
 
 def workstation_data(path, params, directory, store, token=None):
+    if path == OUTLOOK_API:
+        if not params:
+            return {**field_outlook.overview(store, directory), 'token': token}
+        if set(params) != {'issue'} or len(params['issue']) != 1 or not re.fullmatch(r'\d{4}-\d{2}-\d{2}', params['issue'][0]):
+            raise ValueError('Укажите одну дату выпуска ГГГГ-ММ-ДД.')
+        return {**field_outlook.overview(store, directory, issue=params['issue'][0]), 'token': token}
     if path == '/api/workstation/temperature-history' and not params:
         return next_day_minimum.history(farm_seasons(directory)['weather'],
                                         completed_through=datetime.now(risk.MSK).date() - timedelta(days=1))
@@ -87,6 +95,10 @@ def workstation_data(path, params, directory, store, token=None):
 
 
 def field_action(path, directory, store, body):
+    if path == OUTLOOK_API+'/refresh':
+        if body != {}:
+            raise ValueError('Обновление использует текущую дату и сектор хозяйства.')
+        return field_outlook.overview(store, directory, refresh=True)
     if path == MICROZONE_API:
         from . import microzone_pilot
         return microzone_pilot.save(directory, store, body)

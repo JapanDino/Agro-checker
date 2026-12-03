@@ -67,6 +67,10 @@ def main():
     copy('config/field_risk_rules.json')
     copy('models/leaf-wetness-inrae.json')
     copy('models/next-day-minimum.json')
+    copy('models/field-outlook.json')
+    copy('models/field-visit-check.json')
+    copy('models/field-cold-probability.json')
+    copy('data/farm-research/field-outlook/ifs-00utc.json.gz')
     for name in ('station', 'station_extended', 'grid', 'seamless', 'test', 'night-duration', 'night-test', 'scouting'):
         copy(f'models/wetness-v2/{name}.json')
     for source in ('era5', 'seamless'):
