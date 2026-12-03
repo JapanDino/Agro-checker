@@ -1,7 +1,9 @@
 """Read-only agronomic context from the local pilot package."""
+from collections import Counter
 from datetime import date, timedelta
 from hashlib import sha256
 from io import BytesIO
+import json
 from math import ceil, floor, isfinite
 import re
 
@@ -16,6 +18,20 @@ from .sector_refresh import read, sha
 
 DEFAULT_DIRECTORY = ROOT/'data/agromon-private/gmail-2026-11-12'
 MAX_OPERATION_WINDOW_DAYS = 30
+
+
+def farm_seasons(directory):
+    def load(name):
+        try:
+            return read(directory/name)
+        except FileNotFoundError:
+            return None
+
+    data = {'weather': load('weather-daily.json'), 'rotation': load('crop-rotation.json')}
+    materials = load('materials-2025.json')
+    if materials is not None:
+        data['materials'] = materials
+    return data
 
 
 def rainfall_window(directory, review):
@@ -45,10 +61,12 @@ def rainfall_window(directory, review):
 
 
 def review_windows(path, package_hash, contour_hash, geometry_hash):
-    if not path.is_file():
+    try:
+        report = read(path)
+    except (OSError, ValueError):
         return {}
-    report = read(path)
-    if (report.get('schema_version') == 1
+    if (isinstance(report, dict) and isinstance(report.get('windows'), dict)
+            and report.get('schema_version') == 1
             and report.get('package_sha256') == package_hash
             and report.get('contours_sha256') == contour_hash
             and (geometry_hash is None or report.get('review_geometry_sha256') == geometry_hash)):
@@ -56,13 +74,12 @@ def review_windows(path, package_hash, contour_hash, geometry_hash):
     return {}
 
 
-def field_context(directory, fid):
-    scout.fragment(fid)
-    package_path = directory/'scouting-import.json'
-    if not package_path.is_file():
-        return {'status': 'unconfigured', 'field': None, 'harvest_review': None}
-
-    package = read(package_path)
+def _mapped_package(directory):
+    try:
+        raw = (directory/'scouting-import.json').read_bytes()
+    except FileNotFoundError:
+        return 'unconfigured', None, None, None
+    package = json.loads(raw)
     if package.get('schema_version') != 1 or package.get('kind') != 'scouting_field_context_staging':
         raise ValueError('Формат истории поля не поддерживается')
     contour_path = scout.R/'approximate-areas.geojson'
@@ -70,7 +87,47 @@ def field_context(directory, fid):
     evidence = package['alignment']['repository_evidence']
     source = next((item for item in evidence if item['path'].endswith('/approximate-areas.geojson')), {})
     if source.get('sha256') != contour_hash:
-        return {'status': 'outdated_mapping', 'field': None, 'harvest_review': None}
+        return 'outdated_mapping', None, None, None
+    return 'ready', package, sha256(raw).hexdigest(), contour_hash
+
+
+def field_context_index(directory):
+    """Small index for navigation. Never attach a field number to an ambiguous fragment."""
+    try:
+        status, package, _, _ = _mapped_package(directory)
+        if status != 'ready':
+            return []
+        fields = package['fields']
+        counts = Counter(field['map_match']['fid'] for field in fields)
+        index = []
+        for field in fields:
+            fid = field['map_match']['fid']
+            if counts[fid] != 1 or not isinstance(fid, str) or not re.fullmatch(r'R(?:0[1-9]|1[0-9]|2[0-7])', fid):
+                continue
+            number, crop = field.get('source_field_number'), field.get('crop_2025')
+            if number and crop:
+                index.append({'fid': fid, 'field_number': str(number), 'crop': crop, 'season': 2025})
+        return index
+    except (OSError, ValueError, TypeError, KeyError, AttributeError):
+        return []
+
+
+def archive_parcels(directory, season):
+    if season != 2025:
+        return []
+    status, package, _, _ = _mapped_package(directory)
+    if status != 'ready':
+        return []
+    return [{'field': str(field['source_field_number']), 'area_ha': field['reported_area_ha'],
+             'crop': field['crop_2025']}
+            for field in package['fields'] if field.get('crop_2025')]
+
+
+def field_context(directory, fid):
+    scout.fragment(fid)
+    status, package, package_hash, contour_hash = _mapped_package(directory)
+    if status != 'ready':
+        return {'status': status, 'field': None, 'harvest_review': None}
 
     fields = [field for field in package['fields'] if field['map_match']['fid'] == fid]
     if not fields:
@@ -79,7 +136,6 @@ def field_context(directory, fid):
         raise ValueError('Для этой площади найдено несколько карточек поля')
     field = fields[0]
     geometry_path = directory/'field-20-review.geojson'
-    package_hash = sha(package_path)
     review = operation_report = season_report = {}
     if field['map_match']['use_scouting_fid_as_field_context'] or geometry_path.is_file():
         geometry_hash = None if field['map_match']['use_scouting_fid_as_field_context'] else sha(geometry_path)

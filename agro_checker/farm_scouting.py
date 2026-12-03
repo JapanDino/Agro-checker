@@ -169,8 +169,8 @@ def reference_location(fid):
     return location(fid, point.x, point.y)
 
 
-def location(fid, x=None, y=None, relative=None, crop=None):
-    poly = fragment(fid)[3]
+def location(fid, x=None, y=None, relative=None, crop=None, polygon=None):
+    poly = fragment(fid)[3] if polygon is None else polygon
     if relative is not None:
         if not isinstance(relative, list) or len(relative) != 2 or any(type(v) not in [int,float] or not math.isfinite(v) or not 0 <= v <= 1 for v in relative):
             raise ValueError('Выберите место внутри площади на карте индекса')
@@ -239,13 +239,22 @@ def _append(store, kind, raw, payload, now, blobs=()):
         return store.append(kind,STREAM,payload,now,c)
 
 
-def save_task(store, raw, now=None):
+def save_task(store, raw, now=None, boundaries=None, directory=None):
     now = now or datetime.now(timezone.utc)
     common = {'request_id', 'fragment', 'actor', 'planned_date', 'objective'}
     manual = isinstance(raw, dict) and raw.get('source') == 'manual'
     fields = {'source', 'coordinates'} if manual else {'period', 'before', 'after', 'version', 'relative', 'metric'}
+    if manual and 'microzone' in raw:
+        fields.add('microzone')
     if not isinstance(raw, dict) or set(raw) != common | fields:
         raise ValueError('Проверьте место, основание и описание задачи')
+    if 'microzone' in raw:
+        previous = next((row for row in store.records(TASK, STREAM)
+                         if row['payload'].get('request_id') == raw['request_id']), None)
+        if previous:
+            if previous['payload']['request_sha256'] != digest(raw):
+                raise ValueError('Этот запрос уже сохранён с другим содержимым')
+            return previous
     actor = _text(raw['actor'],120,'Укажите ответственного')
     objective = _text(raw['objective'],2000,'Опишите цель осмотра, до 2000 символов')
     planned = raw['planned_date']
@@ -253,9 +262,15 @@ def save_task(store, raw, now=None):
         if not isinstance(planned,str) or not re.fullmatch(r'\d{4}-\d{2}-\d{2}',planned) or date.fromisoformat(planned).year < 2000:raise ValueError('Некорректная дата задачи')
     elif planned != '':raise ValueError('Некорректная дата задачи')
     if manual:
+        feature = (boundaries or {}).get(raw['fragment']) if isinstance(raw['fragment'], str) else None
+        polygon = transform(shape(feature['geometry']), TO_UTM.transform, interleaved=False) if feature else None
         coordinates = raw['coordinates']
         if coordinates is None:
-            loc = reference_location(raw['fragment'])
+            if polygon is None:
+                loc = reference_location(raw['fragment'])
+            else:
+                point = polygon.representative_point()
+                loc = location(raw['fragment'], point.x, point.y, polygon=polygon)
         else:
             if (not isinstance(coordinates, list) or len(coordinates) != 2 or
                 any(type(v) not in (int, float) or not -limit <= v <= limit
@@ -263,12 +278,18 @@ def save_task(store, raw, now=None):
                 raise ValueError('Укажите долготу и широту в градусах')
             longitude, latitude = coordinates
             x, y = TO_UTM.transform(longitude, latitude)
-            loc = location(raw['fragment'], x, y)
+            loc = location(raw['fragment'], x, y, polygon=polygon)
             loc.update(latitude=latitude, longitude=longitude, utm_x=x, utm_y=y,
                        source='manual_point_not_measured_gps')
         payload = {'place': loc, 'actor': actor, 'planned_date': planned, 'objective': objective,
                    'evidence': None, 'period': None, 'metric': None, 'place_evidence': None,
                    'purpose': 'human_task_without_satellite_basis', 'confirmed_boundary': False}
+        if 'microzone' in raw:
+            from .microzone_pilot import inspection_case
+            if directory is None:
+                from .scouting_field_context import DEFAULT_DIRECTORY
+                directory = DEFAULT_DIRECTORY
+            payload['microzone_trial'] = inspection_case(directory, store, raw['fragment'], raw['microzone'], coordinates, now)
         return _append(store, TASK, raw, payload, now)
     if raw['metric'] not in ['ndvi','ndmi']:raise ValueError('Выберите индекс')
     d = detail(raw['fragment'],raw['period'],raw['before'],raw['after'])
@@ -281,15 +302,25 @@ def save_task(store, raw, now=None):
     return _append(store,TASK,raw,payload,now)
 
 
-def save_visit(store, raw, now=None):
+def save_visit(store, raw, now=None, *, training=False):
     now = now or datetime.now(timezone.utc)
-    if not isinstance(raw,dict) or set(raw) != {'request_id','task_id','actor','observed_at','notes','outcome','follow_up','photos','real_visit_confirmed'}:
-        raise ValueError('Заполните запись реального посещения')
-    if raw['real_visit_confirmed'] is not True:raise ValueError('Подтвердите, что это реальное посещение')
+    confirmation = 'training_visit_confirmed' if training else 'real_visit_confirmed'
+    if not isinstance(raw,dict) or set(raw) != {'request_id','task_id','actor','observed_at','notes','outcome','follow_up','photos',confirmation}:
+        raise ValueError('Заполните запись посещения')
+    if raw[confirmation] is not True:
+        raise ValueError('Подтвердите запись учебного осмотра' if training else 'Подтвердите, что это реальное посещение')
     task = next((v for v in store.records(TASK,STREAM) if v['id'] == raw['task_id']),None)
     if not task:raise ValueError('Не найдена задача на осмотр')
+    if bool(task['payload'].get('field20_morning_issue', {}).get('card', {}).get('training')) != training:
+        raise ValueError('Назначение относится к другому журналу осмотров')
     when = stamp(raw['observed_at'])
     if when > now or when.year < 2000:raise ValueError('Дата посещения должна быть в прошлом, с 2000 года')
+    if 'field20_morning_issue' in task['payload']:
+        from .field20_journal import validate_visit
+        validate_visit(task, raw, when)
+    case = task['payload'].get('microzone_trial')
+    if case and when < stamp(case['planned_at']).replace(microsecond=0):
+        raise ValueError('Укажите время осмотра после назначения задачи по сигналу')
     if raw['outcome'] not in ['observed_change','nothing_notable','unclear','not_checked']:raise ValueError('Выберите результат посещения')
     if not isinstance(raw['photos'],list) or len(raw['photos']) > 3:raise ValueError('Можно приложить до трёх фотографий')
     photos = [photo_input(v) for v in raw['photos']]
@@ -298,9 +329,13 @@ def save_visit(store, raw, now=None):
                'actor':_text(raw['actor'],120,'Укажите автора осмотра'),
                'observed_at_utc':when.isoformat(),'notes':_text(raw['notes'],10000,'Запишите фактические наблюдения'),
                'outcome':raw['outcome'],'follow_up':_text(raw['follow_up'],2000,'Следующий шаг: до 2000 символов',True),
-               'photos':[p for p,b in photos],'observation_source':'manual_unverified_report',
+               'photos':[p for p,b in photos],'observation_source':'training_scenario' if training else 'manual_unverified_report',
                'retrospective_entry':when < stamp(task['recorded_at_utc']),
-               'real_visit_confirmed':True}
+               'real_visit_confirmed':not training}
+    if training:
+        payload['training_visit_confirmed'] = True
+    if case:
+        payload['microzone_disease'] = case['disease_name']
     return _append(store,VISIT,raw,payload,now,[('farm-scouting-media',p['id'],'.bin',b) for p,b in photos])
 
 

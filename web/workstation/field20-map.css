@@ -1,0 +1,77 @@
+/* The same map and markers stay interactive when the agronomist expands the parcel. */
+:is(.morning-map,.field-map-stage) .field-map-expand {
+  display: inline-flex; align-items: center; gap: 7px; min-height: 36px;
+  padding: 5px 12px; background: #173a2f; color: white; border: 1px solid #dae7d3;
+  border-radius: 6px; font: 650 13px/1.2 Manrope, "Segoe UI", sans-serif;
+  cursor: pointer; box-shadow: 0 2px 8px #11271a3d;
+}
+.field-map-expand span { font: 22px/1 "Segoe UI Symbol", sans-serif; }
+:is(.morning-map,.field-map-stage) .sensor-marker-label {
+  background: #fffdf4; color: #203a2c; border: 1px solid #48624b; border-radius: 4px;
+  padding: 4px 8px; font: 650 12px/1.35 Manrope, "Segoe UI", sans-serif; opacity: 1 !important;
+}
+:is(.morning-map,.field-map-stage) .sensor-marker-label.field-map-current {
+  background: #fff0bb; border-color: #f0b950; color: #3a2914; box-shadow: 0 2px 8px #1b1c134d;
+}
+:is(.morning-map,.field-map-stage) .leaflet-control-scale-line {
+  background: #f9f8eede; border-color: #334d34; color: #1d3229;
+}
+.field-map-dialog {
+  --map-ink: #17372c;
+  position: fixed; inset: 0; box-sizing: border-box; width: min(1450px,96vw);
+  height: min(920px,92dvh); max-width: 100vw; max-height: 100dvh; margin: auto;
+  padding: 0; overflow: hidden; color: var(--map-ink); background: #f9f8f0;
+  border: 1px solid #b3c0ad; border-radius: 16px; font-family: Manrope, "Segoe UI", sans-serif;
+  box-shadow: 0 24px 100px #0c231e57;
+}
+.field-map-dialog[open] { display: flex; flex-direction: column; }
+.field-map-dialog::backdrop { background: #0b201ad6; }
+.field-map-bar { display: flex; align-items: center; justify-content: space-between; gap: 12px;
+  padding: 14px 24px; background: #193a30; color: #fffef2; flex: none; }
+.field-map-bar span,.field-map-label { font-size: 12px; font-weight: 650; letter-spacing: .03em; }
+.field-map-bar span { color: #c6d9c6; }
+.field-map-bar h2 { margin: 2px 0 0; font-size: clamp(18px,2vw,25px); line-height: 1.25; }
+.field-map-bar button,.field-map-readout button { min-height: 42px; border-radius: 6px;
+  padding: 7px 12px; font: inherit; font-weight: 650; cursor: pointer; }
+.field-map-bar button { color: #fff; background: transparent; border: 1px solid #93ad9b; white-space: nowrap; }
+.field-map-bar b { margin-inline-start: 6px; font-size: 16px; }
+.field-map-layout { flex: 1; min-height: 0; display: grid; grid-template-columns: minmax(0,1fr) minmax(240px,29%); }
+.field-map-stage { min-width: 0; min-height: 0; background: #20382c; }
+.field-map-stage > .morning-map { height: 100%; width: 100%; border-radius: 0; }
+.field-map-stage .field-map-expand { display: none; }
+.field-map-readout { align-content: start; display: grid; gap: 14px; min-height: 0; overflow-y: auto;
+  padding: clamp(15px,2.1vw,32px); border-inline-start: 1px solid #c3cebf; }
+.field-map-readout h3,.field-map-readout p,.field-map-readout ul { margin: 0; }
+.field-map-readout h3 { font-size: clamp(21px,2vw,30px); line-height: 1.13; }
+.field-map-coordinates { font-size: 13px; color: #485b4c; font-variant-numeric: tabular-nums; }
+.field-map-window { font-weight: 700; }
+.field-map-readout li + li { margin-top: 7px; }
+.field-map-readout ul { padding-inline-start: 17px; }
+.field-map-actions { display: grid; justify-items: start; gap: 2px; }
+.field-map-readout button { justify-self: start; background: #244c36; color: #fff; border: 0; }
+.field-map-actions [data-point-card] { padding-inline: 0; color: #254d37; background: transparent; }
+.field-map-readout [hidden] { display: none; }
+.field-map-chart { padding-block: 16px 12px; border-block: 1px solid #c3cebf; }
+.field-map-chart h4 { margin: 0 0 2px; font-size: 16px; }
+.field-map-axis { color: #54695a; font-size: 12px; }
+.field-map-bars { display: flex; gap: 2px; margin: 14px 0 8px; }
+.field-map-bars button { flex: 1; min-width: 0; padding: 0 1px; min-height: 0; border: 0;
+  border-radius: 3px; background: transparent; color: #405849; font: 550 11px/1.6 Manrope, "Segoe UI", sans-serif; }
+.field-hour-track { height: 50px; position: relative; display: block; overflow: hidden; margin: 0 0 3px;
+  border-radius: 3px 3px 0 0; border-bottom: 2px solid #6b8672; background: #e4e9dd; }
+.field-hour-track i { position: absolute; bottom: 0; inset-inline: 0; background: #4a7756; }
+.field-map-bars [aria-pressed="true"] { color: #50360a; font-weight: 800; }
+.field-map-bars [aria-pressed="true"] .field-hour-track { background: #eee0bc; border-color: #855718; }
+.field-map-bars [aria-pressed="true"] i { background: #a56d1f; }
+.field-map-bars button:hover .field-hour-track { box-shadow: inset 0 0 0 1px #7a8f73; }
+.field-map-bars .no-readings .field-hour-track { background: repeating-linear-gradient(135deg,#f4f3ec 0 3px,#d2d9d0 3px 5px); border-color: #c0c9be; }
+.field-map-chart-value { color: #284936; font-size: 13px; line-height: 1.45; font-variant-numeric: tabular-nums; }
+.field-map-dialog :focus-visible,.morning-map button:focus-visible { outline: 3px solid #dd9524; outline-offset: 2px; }
+@media (max-width: 740px) {
+  .field-map-dialog { width: 100vw; height: 100dvh; border: 0; border-radius: 0; }
+  .field-map-bar { padding: 12px 15px; }
+  .field-map-layout { grid-template-columns: 1fr; grid-template-rows: minmax(0,1.2fr) minmax(0,.8fr); }
+  .field-map-readout { gap: 8px; border-inline-start: 0; border-top: 1px solid #c3cebf;
+    padding: 14px 18px max(14px,env(safe-area-inset-bottom)); }
+  .field-map-readout li { font-size: 14px; }
+}

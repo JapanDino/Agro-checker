@@ -24,3 +24,21 @@
 .field-operation-images figure{margin:0;min-width:0}
 .field-operation-images figcaption{font-size:12px;margin-bottom:5px}
 .field-operation-images img{display:block;width:100%;height:auto;border:1px solid var(--line);border-radius:4px;image-rendering:pixelated}
+
+#field-context-dialog { width:min(900px,96vw); max-height:94dvh; }
+.field-context .field-crop { font-size:16px; font-weight:650; margin:0 0 12px; }
+.field-season-facts { display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px;margin:0 0 12px; }
+.field-season-facts > div { background:var(--soft,#eef3ef);border-radius:10px;padding:10px 12px; }
+.field-season-facts dt { color:var(--muted);font-size:12px; }
+.field-season-facts dd { margin:3px 0 0;font-weight:700; }
+.field-context details > summary { min-height:44px; align-content:center; cursor:pointer; }
+.field-operation { min-height:44px; }
+.field-operation-images select { width:100%;min-width:0;max-width:100%; }
+.field-context .muted { overflow-wrap:anywhere; }
+@media(max-width:600px) {
+  #field-context-dialog { width:calc(100vw - 16px);max-width:none;max-height:calc(100dvh - 16px);padding:14px; }
+  .field-season-facts { gap:5px; }
+  .field-season-facts > div { padding:8px 6px; }
+  .field-season-facts dd { font-size:13px; }
+  .field-operation-images { grid-template-columns:1fr; }
+}

@@ -1,7 +1,8 @@
 """Standalone loopback product server. Archive reads never call external services."""
 import argparse
+from datetime import date
 import json
-from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from http.server import BaseHTTPRequestHandler
 from pathlib import Path
 import re
 import secrets
@@ -11,26 +12,112 @@ from . import farm_scouting as scout
 from . import farm_workspace as workspace
 from . import field_risk as risk
 from . import sensor_siting as siting
-from .scouting_field_context import DEFAULT_DIRECTORY, field_context, operation_image
+from . import scouting_field_context
+from . import workstation_today
+from . import archive_inspections
+from . import leaf_wetness_report, wetness_pilot
+from .scouting_field_context import DEFAULT_DIRECTORY, farm_seasons, field_context, operation_image
 from .field_store import FieldStore, encoded
+from .local_http import LocalHTTPServer
 from .pipeline import ROOT
 
 WORKSTATION_FILES = {
+    '/workstation/wet-hours.js': ('wet-hours.js', 'text/javascript; charset=utf-8'),
+    '/workstation/wetness-example.csv': ('wetness-example.csv', 'text/csv; charset=utf-8'),
+    '/workstation/leaf-wetness.css': ('leaf-wetness.css', 'text/css; charset=utf-8'),
     '/workstation/': ('index.html', 'text/html; charset=utf-8'),
     '/workstation/workstation.css': ('workstation.css', 'text/css; charset=utf-8'),
+    '/workstation/field20-presentation.css': ('field20-presentation.css', 'text/css; charset=utf-8'),
+    '/workstation/field20-map.css': ('field20-map.css', 'text/css; charset=utf-8'),
+    '/workstation/field20-landscape.jpg': ('field20-landscape.jpg', 'image/jpeg'),
     '/workstation/workstation.js': ('workstation.js', 'text/javascript; charset=utf-8'),
+    '/workstation/field20-morning.js': ('field20-morning.js', 'text/javascript; charset=utf-8'),
+    '/workstation/microzone-pilot.js': ('microzone-pilot.js', 'text/javascript; charset=utf-8'),
     '/workstation/farm-basemap.jpg': ('farm-basemap.jpg', 'image/jpeg'),
 }
+
+FIELD20_API = '/api/workstation/field20'
+FIELD20_TRAINING_API = FIELD20_API + '/training'
+MICROZONE_API = '/api/workstation/microzones'
+WORKSTATION_API = {'/api/workstation/farm-seasons', '/api/workstation/today',
+                   FIELD20_API + '/morning', FIELD20_TRAINING_API + '/morning', MICROZONE_API}
+FIELD20_WRITES = {prefix + action for prefix in (FIELD20_API, FIELD20_TRAINING_API)
+                  for action in ('/issues', '/inspections')}
+WORKSTATION_WRITES = FIELD20_WRITES | {MICROZONE_API}
+FARM_IMPORTS = {'/api/scouting/records/preview': risk.records_preview,
+                '/api/scouting/records': risk.save_records,
+                '/api/scouting/sensor-series': risk.save_sensor_series}
+
+
+def workstation_data(path, params, directory, store, token=None):
+    if path == MICROZONE_API:
+        from . import microzone_pilot
+        if set(params) not in ({'fid'}, {'fid', 'date'}) or any(len(v) != 1 or not v[0] or len(v[0]) > 64 for v in params.values()):
+            raise ValueError('Укажите поле и дату расчёта')
+        return {**microzone_pilot.overview(directory, store, params['fid'][0],
+                                          params.get('date', [None])[0]), 'token': token}
+    if path == '/api/workstation/farm-seasons' and not params:
+        return farm_seasons(directory)
+    if path in ('/api/workstation/today', FIELD20_API + '/morning', FIELD20_TRAINING_API + '/morning'):
+        day = None
+        if params:
+            if set(params) != {'date'} or len(params['date']) != 1:
+                raise ValueError('Некорректные параметры рабочего места')
+            selected = params['date'][0]
+            if not re.fullmatch(r'[0-9]{4}-[0-9]{2}-[0-9]{2}', selected):
+                raise ValueError('Укажите дату в формате ГГГГ-ММ-ДД')
+            try:
+                day = date.fromisoformat(selected)
+            except ValueError:
+                raise ValueError('Укажите существующую календарную дату') from None
+        if path == '/api/workstation/today':
+            return workstation_today.today(directory, store, day)
+        if path == FIELD20_TRAINING_API + '/morning':
+            from . import field20_training
+            return {**field20_training.morning(store, day), 'token': token}
+        from . import field20_journal, field20_morning
+        card = field20_morning.morning(directory, store, day)
+        return {**card, 'card_version': field20_journal.card_version(card),
+                'history': field20_journal.history(store), 'token': token}
+    raise ValueError('Некорректные параметры рабочего места')
+
+
+def field_action(path, directory, store, body):
+    if path == MICROZONE_API:
+        from . import microzone_pilot
+        return microzone_pilot.save(directory, store, body)
+    if path in FARM_IMPORTS:
+        return FARM_IMPORTS[path](store, body, boundaries=siting.imported_boundaries(directory))
+    if path.startswith(FIELD20_TRAINING_API + '/'):
+        from . import field20_training
+        if path == FIELD20_TRAINING_API + '/issues':
+            return field20_training.prepare(store, body)
+        if path == FIELD20_TRAINING_API + '/inspections':
+            return field20_training.save_visit(store, body)
+    from . import field20_journal
+    if path == FIELD20_API + '/issues':
+        return field20_journal.prepare(directory, store, body)
+    if path == FIELD20_API + '/inspections':
+        return field20_journal.save_visit(store, body)
+    raise ValueError('Неизвестное действие с полем')
+
+
+def scouting_state(store, directory):
+    return {**scout.overview(), **scout.listing(store), 'plans': workspace.plans(store),
+            'farm_fields': siting.journal_fields(siting.imported_boundaries(directory)),
+            'field_context_index': scouting_field_context.field_context_index(directory),
+            'archived_inspections': archive_inspections.load(directory)}
 
 
 def make_server(directory, port=8771, field_context_directory=DEFAULT_DIRECTORY):
     store=FieldStore(directory)  # No legacy profile, forecasts or observations are seeded.
     token=secrets.token_urlsafe(32)
-    static={'/':('index.html','text/html; charset=utf-8'),
+    static={'/favicon.ico':('assets/agropulse-symbol.svg','image/svg+xml'),
+            '/':('index.html','text/html; charset=utf-8'),
             '/scouting':('index.html','text/html; charset=utf-8'),
             '/scouting/about':('about.html','text/html; charset=utf-8'),
             '/scouting/inspections':('index.html','text/html; charset=utf-8')}
-    for f in ['app.js', 'map.js', 'plans.js', 'styles.css', 'workspace.css', 'theme.css', 'interior.css', 'experience.css', 'experience-interior.css', 'drafts.js', 'hightech.css', 'design.js', 'design-controls.css', 'pulse.css', 'pulse-screens.css', 'pulse.js', 'showcase.js', 'today.js', 'visit-drafts.js', 'offline.js', 'review-card.js', 'review-card.css', 'today.css']:
+    for f in ['app.js', 'map.js', 'plans.js', 'styles.css', 'workspace.css', 'theme.css', 'interior.css', 'experience.css', 'experience-interior.css', 'drafts.js', 'hightech.css', 'design.js', 'design-controls.css', 'pulse.css', 'pulse-screens.css', 'pulse.js', 'showcase.js', 'today.js', 'visit-drafts.js', 'offline.js', 'review-card.js', 'review-card.css', 'today.css', 'shell.js', 'shell.css']:
         static['/scouting/'+f]=(f,'text/javascript; charset=utf-8' if f.endswith('.js') else 'text/css; charset=utf-8')
     for f,mime in [('leaflet.js','text/javascript'),('leaflet.css','text/css'),('LEAFLET-LICENSE.txt','text/plain'),
                    ('public-context.json','application/json'),('basemap.jpg','image/jpeg'),('wide-basemap.jpg','image/jpeg'),
@@ -70,18 +157,32 @@ def make_server(directory, port=8771, field_context_directory=DEFAULT_DIRECTORY)
                 if path=='/workstation':
                     query([]);self.send_response(308);self.send_header('Location','/workstation/');self.send_header('Content-Length','0')
                     self.send_header('Cache-Control','no-store');self.end_headers();return
+                if path == leaf_wetness_report.ROUTE:
+                    body = leaf_wetness_report.page(field_context_directory, q)
+                    return self.reply(200, body.encode('utf-8'), 'text/html; charset=utf-8')
+                if path == wetness_pilot.ROUTE:
+                    if 'morning' in q:
+                        params = query(['morning'])
+                        body = wetness_pilot.morning_page(field_context_directory, date.fromisoformat(params['morning']))
+                    else:
+                        body = wetness_pilot.page(q, token=token)
+                    return self.reply(200, body.encode('utf-8'), 'text/html; charset=utf-8')
                 if path in WORKSTATION_FILES:
                     query([]);f,mime=WORKSTATION_FILES[path];return self.reply(200,(ROOT/'web/workstation'/f).read_bytes(),mime)
+                if path in WORKSTATION_API:
+                    return self.reply(200, workstation_data(path, q, field_context_directory, store, token))
                 if path in static:
                     if q and path == '/scouting/inspections':
-                        if not re.fullmatch(r'R(?:0[1-9]|1[0-9]|2[0-7])',query(['field'])['field']):
+                        fid = query(['field'])['field']
+                        if not re.fullmatch(r'R(?:0[1-9]|1[0-9]|2[0-7])',fid) and fid not in siting.imported_boundaries(field_context_directory):
                             raise ValueError('Неизвестная площадь')
                     elif q and path in ('/','/scouting','/scouting/about'):
                         if query(['design'])['design'] not in ('pulse','atlas','hightech'):raise ValueError('Неизвестный дизайн')
                     else:query([])
                     f,mime=static[path];return self.reply(200,(ROOT/'web/scouting'/f).read_bytes(),mime)
                 if path=='/api/scouting/state':
-                    query([]);return self.reply(200,{**scout.overview(),**scout.listing(store),'plans':workspace.plans(store),'token':token})
+                    query([])
+                    return self.reply(200, {**scouting_state(store, field_context_directory), 'token':token})
                 if path=='/api/scouting/export':
                     query([]);return self.reply(200,scout.listing(store))
                 if path=='/api/scouting/today':
@@ -93,6 +194,9 @@ def make_server(directory, port=8771, field_context_directory=DEFAULT_DIRECTORY)
                     return self.reply(200,workspace.area_detail(**query(['fid','period','before','after'])))
                 if path=='/api/scouting/field-context':
                     return self.reply(200,field_context(field_context_directory,query(['fid'])['fid']))
+                if path=='/api/scouting/field-context-index':
+                    query([])
+                    return self.reply(200, scouting_field_context.field_context_index(field_context_directory))
                 if path=='/api/scouting/operation-image':
                     return self.reply(200,operation_image(field_context_directory,**query(['fid','event','scene'])),'image/png')
                 if path=='/api/scouting/review':
@@ -114,7 +218,10 @@ def make_server(directory, port=8771, field_context_directory=DEFAULT_DIRECTORY)
                 if path in ('/api/scouting/records/template','/api/scouting/records/example'):
                     query([]);return self.reply(200,risk.records_template() if path.endswith('template') else risk.records_example(),'text/csv; charset=utf-8')
                 if path=='/api/scouting/siting':
-                    return self.reply(200,siting.siting(store,query(['fid'])['fid']))
+                    boundaries = siting.imported_boundaries(field_context_directory)
+                    if not q:
+                        return self.reply(200, siting.field_list(boundaries))
+                    return self.reply(200,siting.siting(store,query(['fid'])['fid'],boundaries))
                 if path=='/api/scouting/plans/export':
                     return self.reply(200,workspace.plan_export(store,query(['id'])['id']))
                 match=re.fullmatch(r'/api/scouting/visits/([a-f0-9]{32})/photos/([a-f0-9]{64})',path)
@@ -128,20 +235,23 @@ def make_server(directory, port=8771, field_context_directory=DEFAULT_DIRECTORY)
             if not self.allowed(True):return
             try:
                 url=urlparse(self.path);path=url.path
-                actions={'/api/scouting/tasks':scout.save_task,'/api/scouting/visits':scout.save_visit,'/api/scouting/plans':workspace.save_plan,
-                         '/api/scouting/records/preview':risk.records_preview,'/api/scouting/records':risk.save_records,
-                         '/api/scouting/marks':risk.save_mark,'/api/scouting/sensor-series':risk.save_sensor_series}
-                if path not in actions:return self.reply(404,{'error':'Действие не найдено'})
+                actions={wetness_pilot.API:lambda store, body: wetness_pilot.weather_upload(body),
+                         '/api/scouting/tasks':lambda store, body: scout.save_task(store, body, boundaries=siting.imported_boundaries(field_context_directory), directory=field_context_directory),
+                         '/api/scouting/visits':scout.save_visit,'/api/scouting/plans':workspace.save_plan,
+                         '/api/scouting/marks':risk.save_mark}
+                if path not in actions and path not in FARM_IMPORTS and path not in WORKSTATION_WRITES:
+                    return self.reply(404,{'error':'Действие не найдено'})
                 if url.query:raise ValueError('Параметры URL для сохранения не поддерживаются')
-                limit=21_000_000 if path.endswith('/visits') else 3_000_000 if path.startswith(('/api/scouting/records','/api/scouting/sensor-series')) else 100_000
+                limit=21_000_000 if path.endswith('/visits') else 3_000_000 if path.startswith(('/api/scouting/records','/api/scouting/sensor-series',wetness_pilot.API)) else 100_000
                 length=int(self.headers.get('Content-Length','0'))
                 if not 0<length<=limit:raise ValueError('Превышен размер запроса')
                 body=json.loads(self.rfile.read(length).decode('utf-8'))
-                self.reply(200,actions[path](store,body))
+                result = actions[path](store,body) if path in actions else field_action(path, field_context_directory, store, body)
+                self.reply(200,result)
             except (ValueError,KeyError,TypeError) as error:self.reply(400,{'error':str(error)})
             except OSError:self.reply(503,{'error':'Не удалось сохранить. Проверьте доступ к папке журнала.'})
 
-    server=ThreadingHTTPServer(('127.0.0.1',port),Handler)
+    server=LocalHTTPServer(('127.0.0.1',port),Handler)
     server.daemon_threads=True
     server.scouting_store=store
     return server
@@ -155,7 +265,7 @@ def main():
     with make_server(args.directory,args.port) as server:
         print(f'AgroPulse: http://127.0.0.1:{server.server_port}/scouting',flush=True)
         print(f'Рабочее место агронома: http://127.0.0.1:{server.server_port}/workstation/',flush=True)
-        print(f'Пустой отдельный журнал: {args.directory.resolve()}',flush=True)
+        print(f'Журнал хозяйства: {args.directory.resolve()}',flush=True)
         try:server.serve_forever()
         except KeyboardInterrupt:pass
 

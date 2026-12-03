@@ -19,13 +19,18 @@ import json
 import math
 import re
 
+from shapely.errors import ShapelyError
+from shapely.geometry import Point, shape
+
 from .pipeline import ROOT
 from .field_store import digest
 
 STREAM = 'farm-scouting-01'
+FIELD20_ID = 'A20-862'
 RECORDS = 'farm_records_import'
 MARK = 'field_inspection_mark'
 SERIES = 'field_sensor_series'
+NODE_MOVE = 'microzone_node_move'
 MSK = timezone(timedelta(hours=3))
 RULES_PATH = ROOT/'config/field_risk_rules.json'
 TEMPLATE_PATH = ROOT/'config/farm_records_template.csv'
@@ -35,11 +40,12 @@ WEATHER_DIR = ROOT/'data/farm-research/scouting-workspace-2026-10-22'
 WEATHER_LABELS = {'spring2024': 'Весна 2024', 'recent2026': 'Июль–октябрь 2026'}
 ERA5_LABEL = 'ERA5, сетка 0,25°, общая для всех полей сектора — не измерение на поле'
 CROPS = ['озимая пшеница', 'озимый ячмень', 'кукуруза', 'подсолнечник', 'соя']
-KINDS = ['фунгицид', 'инсектицид', 'гербицид', 'другое']
+NO_FUNGICIDE = 'без фунгицида'
+KINDS = ['фунгицид', 'инсектицид', 'гербицид', 'другое', NO_FUNGICIDE]
 TYPES = ['поле', 'обработка', 'очаг']
 STATUS_ORDER = ['risk', 'check', 'normal', 'no_rules', 'no_data']
 STATUS_LABEL = {'risk': 'Риск', 'check': 'Проверить', 'normal': 'Норма',
-                'no_rules': 'Нет правил для культуры', 'no_data': 'Нет данных учёта'}
+                'no_rules': 'Нет правил для культуры', 'no_data': 'Недостаточно данных'}
 COLUMNS = {  # Russian header -> English snake_case alias
     'тип': 'type', 'обводка': 'outline', 'поле_в_учёте': 'field_name', 'культура': 'crop',
     'дата_сева': 'sowing_date', 'фаза': 'phase', 'дата_фазы': 'phase_date', 'дата': 'date',
@@ -77,8 +83,8 @@ def outlines():
     return dict(sorted(out.items()))
 
 
-@lru_cache(maxsize=1)
-def weather():
+@lru_cache(maxsize=2)
+def weather(*, include_partial=False):
     """Hourly ERA5 grouped by Moscow local day. Refuses files whose hash differs from the bundle."""
     ctx = json.loads(CONTEXT_PATH.read_text(encoding='utf-8'))
     days, coverage = {}, []
@@ -95,6 +101,12 @@ def weather():
         valid = sorted(d for d, rows in grouped.items()
                        if len({r[0] for r in rows}) == 24 and all(None not in r for r in rows))
         for d in valid:days[d] = sorted(grouped[d])
+        if include_partial:
+            for d, rows in grouped.items():
+                if d not in days:
+                    present = sorted(row for row in rows if None not in row)
+                    if present:
+                        days[d] = present
         if valid:coverage.append({'start': valid[0].isoformat(), 'end': valid[-1].isoformat(), 'label': WEATHER_LABELS[key]})
     return days, coverage
 
@@ -153,7 +165,34 @@ def _rows(text, columns, limit, what):
     return head, out
 
 
-def parse_records(text):
+def field20_boundary(boundaries):
+    """Select the split parcel; the sector outline also contains part of field 19."""
+    feature = (boundaries or {}).get(FIELD20_ID)
+    if not feature:
+        return None
+    props = feature.get('properties') or {}
+    if props.get('id') != FIELD20_ID or str(props.get('field')) != '20' or props.get('area_ha') != 86.2:
+        return None
+    try:
+        polygon = shape(feature['geometry'])
+    except (ShapelyError, KeyError, ValueError, TypeError, AttributeError):
+        return None
+    if polygon.geom_type not in ('Polygon', 'MultiPolygon') or polygon.is_empty or not polygon.is_valid:
+        return None
+    return feature
+
+
+def mapped_field(fid, boundaries):
+    if fid == FIELD20_ID:
+        return field20_boundary(boundaries)
+    feature = (boundaries or {}).get(fid)
+    if feature or fid not in outlines():
+        return feature
+    from .sensor_siting import outline
+    return outline(fid)[0]
+
+
+def parse_records(text, boundaries=None):
     """Return (parsed, errors, warnings). parsed = {fields, treatments, foci}."""
     errors, warnings = [], []
     head, rows = _rows(text, COLUMNS, MAX_RECORD_ROWS, 'учёта')
@@ -161,6 +200,9 @@ def parse_records(text):
         if need not in head:raise ValueError(f'Нет обязательного столбца «{need}»')
     phases = rules()['phases']
     known = outlines()
+    imported = dict(boundaries or {})
+    if not field20_boundary(imported):
+        imported.pop(FIELD20_ID, None)
     fields, treatments, foci = {}, [], []
     seen = set()
     for n, r in rows:
@@ -168,7 +210,8 @@ def parse_records(text):
             kind = r.get('тип', '').lower()
             if kind not in TYPES:raise ValueError('тип должен быть «поле», «обработка» или «очаг»')
             fid = r.get('обводка', '').upper()
-            if fid not in known:raise ValueError(f'обводка «{r.get("обводка", "")}» не найдена среди R01–R27')
+            if fid not in known and fid not in imported:
+                raise ValueError(f'обводка «{fid}» не найдена в загруженной карте')
             key = tuple(sorted(r.items()))
             if key in seen:warnings.append(f'Строка {n}: повтор предыдущей строки, пропущена');continue
             seen.add(key)
@@ -206,8 +249,12 @@ def parse_records(text):
                 point = None
                 if lat:
                     lat, lon = _float(lat, -90, 90, 'широта'), _float(lon, -180, 180, 'долгота')
-                    x0, y0, x1, y1 = known[fid];pad = 0.005
-                    if not (x0-pad <= lon <= x1+pad and y0-pad <= lat <= y1+pad):raise ValueError(f'точка очага вне обводки {fid}')
+                    if fid in imported:
+                        inside = shape(imported[fid]['geometry']).covers(Point(lon, lat))
+                    else:
+                        x0, y0, x1, y1 = known[fid];pad = 0.005
+                        inside = x0-pad <= lon <= x1+pad and y0-pad <= lat <= y1+pad
+                    if not inside:raise ValueError(f'точка очага вне обводки {fid}')
                     point = {'latitude': lat, 'longitude': lon}
                 foci.append({'id': fid, 'date': d.isoformat(), 'disease': disease, 'point': point})
         except ValueError as error:
@@ -221,10 +268,10 @@ def parse_records(text):
     return parsed, errors, warnings
 
 
-def records_preview(store, raw):
+def records_preview(store, raw, boundaries=None):
     if not isinstance(raw, dict) or set(raw) != {'filename', 'csv'}:raise ValueError('Нужны имя файла и содержимое CSV')
     _filename(raw['filename'])
-    parsed, errors, warnings = parse_records(raw['csv'])
+    parsed, errors, warnings = parse_records(raw['csv'], boundaries)
     example = _sha(raw['csv']) == _sha(records_example().decode('utf-8'))
     if example:warnings.insert(0, 'Это демонстрационный пример. Его можно посмотреть, но нельзя сохранить в журнал хозяйства.')
     return {**parsed, 'errors': errors, 'warnings': warnings, 'sha256': _sha(raw['csv']), 'is_example': example,
@@ -253,7 +300,7 @@ def _append(store, kind, raw, payload, now):
         return store.append(kind, STREAM, payload, now, c)
 
 
-def save_records(store, raw, now=None):
+def save_records(store, raw, now=None, boundaries=None):
     now = now or datetime.now(timezone.utc)
     if not isinstance(raw, dict) or set(raw) != {'request_id', 'filename', 'csv', 'confirm_farm_data'}:
         raise ValueError('Нужны файл учёта и подтверждение')
@@ -262,10 +309,13 @@ def save_records(store, raw, now=None):
     if _sha(raw['csv']) == _sha(records_example().decode('utf-8')) or _sha(raw['csv']) == _sha(records_template().decode('utf-8')):
         raise ValueError('Демонстрационный пример и образец нельзя сохранить в журнал хозяйства')
     if re.search(r'ПРИМЕР|ОБРАЗЕЦ', raw['csv']):raise ValueError('В файле остались строки «ПРИМЕР» или «ОБРАЗЕЦ». Замените их данными хозяйства.')
-    parsed, errors, warnings = parse_records(raw['csv'])
+    parsed, errors, warnings = parse_records(raw['csv'], boundaries)
     if errors:raise ValueError('Исправьте файл: ' + '; '.join(errors[:5]) + (f' и ещё {len(errors)-5}' if len(errors) > 5 else ''))
     payload = {'filename': filename, 'sha256': _sha(raw['csv']), **parsed, 'warnings': warnings,
                'source': 'manual_upload_unverified', 'purpose': 'farm_records_for_draft_risk_queue'}
+    ids = {row['id'] for rows in parsed.values() for row in rows}
+    if len(ids) == 1 and ids <= (boundaries or {}).keys():
+        payload['field_scope'] = next(iter(ids))
     return _append(store, RECORDS, raw, payload, now)
 
 
@@ -289,10 +339,45 @@ def save_mark(store, raw, now=None):
     return _append(store, MARK, raw, payload, now)
 
 
-def save_sensor_series(store, raw, now=None):
+def node_schedules(store, cutoff=None):
+    schedules = defaultdict(list)
+    records = store.records(NODE_MOVE, STREAM) if store else []
+    moves = [row['payload'] for row in records
+             if cutoff is None or datetime.fromisoformat(row['recorded_at_utc']) <= cutoff]
+    for move in sorted(moves, key=lambda item: item['starts_on']):
+        schedules[move['node_name']].append(move)
+    return schedules
+
+
+def active_node_location(moves, day):
+    iso = day.isoformat()
+    return next((move for move in reversed(moves) if move['starts_on'] <= iso), None)
+
+
+def matches_node_location(move, fid, latitude, longitude):
+    return move is None or (move['fid'], move['latitude'], move['longitude']) == (fid, latitude, longitude)
+
+
+def save_sensor_series(store, raw, now=None, boundaries=None):
     now = now or datetime.now(timezone.utc)
-    if not isinstance(raw, dict) or set(raw) != {'request_id', 'fid', 'node_name', 'csv'}:raise ValueError('Нужны обводка, имя узла и файл')
-    if raw['fid'] not in outlines():raise ValueError('Обводка не найдена')
+    keys = {'request_id', 'fid', 'node_name', 'csv'}
+    if not isinstance(raw, dict) or set(raw) not in (keys, keys | {'latitude', 'longitude'}):
+        raise ValueError('Нужны обводка, имя узла и файл. Широту и долготу укажите вместе.')
+    location = {}
+    fid = raw['fid']
+    if not isinstance(fid, str):raise ValueError('Обводка для указанного узла не найдена')
+    if 'latitude' in raw:
+        feature = mapped_field(fid, boundaries)
+        if not feature:raise ValueError('Обводка для указанного узла не найдена')
+        latitude = _float(raw['latitude'], -90, 90, 'широта')
+        longitude = _float(raw['longitude'], -180, 180, 'долгота')
+        if not shape(feature['geometry']).covers(Point(longitude, latitude)):
+            raise ValueError('Точка узла находится за пределами контура поля' + (' №20' if fid == FIELD20_ID else ''))
+        location = {'latitude': latitude, 'longitude': longitude}
+    elif fid == FIELD20_ID or fid in (boundaries or {}):
+        raise ValueError('Укажите широту и долготу установленного узла')
+    elif fid not in outlines():
+        raise ValueError('Обводка для указанного узла не найдена')
     node = raw['node_name'] if isinstance(raw['node_name'], str) else ''
     if not node.strip() or len(node) > 60:raise ValueError('Имя узла: 1–60 символов')
     head, rows = _rows(raw['csv'], SERIES_COLUMNS, MAX_SERIES_ROWS, 'узла')
@@ -314,43 +399,54 @@ def save_sensor_series(store, raw, now=None):
                         _float(r['влажность'], 0, 100, 'влажность'), _float(r['осадки'], 0, 200, 'осадки')])
         except ValueError as error:raise ValueError(f'Строка {n}: {error}') from None
     out.sort()
-    payload = {'fid': raw['fid'], 'node_name': node.strip(), 'rows': out, 'sha256': _sha(raw['csv']),
+    payload = {'fid': raw['fid'], 'node_name': node.strip(), **location, 'rows': out, 'sha256': _sha(raw['csv']),
                'start_utc': out[0][0], 'end_utc': out[-1][0], 'source': 'manual_upload_unverified'}
     return _append(store, SERIES, raw, payload, now)
 
 
 # ── Risk calculation ───────────────────────────────────────────────────────────
+def sensor_hours(samples):
+    """Group one node's samples by Moscow civil day and hour."""
+    hours = defaultdict(list)
+    for t, wet, temp, rh, rain in samples:
+        local = datetime.fromisoformat(t).astimezone(MSK)
+        hours[(local.date(), local.hour)].append((wet, temp, rain))
+    days = defaultdict(list)
+    for (day, hour), vals in sorted(hours.items()):
+        days[day].append((hour, sum(v[1] for v in vals)/len(vals),
+                          sum(v[0] for v in vals)/len(vals) >= .5, sum(v[2] for v in vals)))
+    return days
+
+
 def _sensor_days(store):
     """(fid, local date) -> (node, hourly rows [(hour, temp, wet, rain)]) for days with enough hours."""
     need = rules()['wet_hour']['sensor_min_hours_per_day']
     out = {}
+    deployed = node_schedules(store)
     for rec in store.records(SERIES, STREAM) if store else []:
-        p = rec['payload'];hours = defaultdict(list)
-        for t, wet, temp, rh, rain in p['rows']:
-            local = datetime.fromisoformat(t).astimezone(MSK)
-            hours[(local.date(), local.hour)].append((wet, temp, rain))
-        per_day = defaultdict(list)
-        for (d, hour), vals in hours.items():
-            per_day[d].append((hour, sum(v[1] for v in vals)/len(vals), sum(v[0] for v in vals)/len(vals) >= .5, sum(v[2] for v in vals)))
-        for d, vals in per_day.items():
-            if len(vals) >= need:out[(p['fid'], d)] = (p['node_name'], sorted(vals))  # later uploads win
+        p = rec['payload']
+        if p.get('latitude') is not None:
+            continue  # Local observations must never override the whole field.
+        for d, vals in sensor_hours(p['rows']).items():
+            if len(vals) >= need and not active_node_location(deployed.get(p['node_name'], ()), d):
+                out[(p['fid'], d)] = (p['node_name'], vals)  # later uploads win
     return out
 
 
-def _day_hours(fid, day, sensors):
+def _day_hours(fid, day, sensors, hourly=None):
     """Hourly (hour, temp, wet, rain) and source for one outline/day, or (None, None)."""
     if (fid, day) in sensors:
         node, rows = sensors[(fid, day)];return rows, 'sensor:' + node
-    days, _ = weather()
+    days = weather()[0] if hourly is None else hourly
     if day not in days:return None, None
     w = rules()['wet_hour']['era5']
     return [(h, t, rh >= w['relative_humidity_min_pct'] or rain >= w['precipitation_min_mm'], rain) for h, t, rh, rain in days[day]], 'era5_sector'
 
 
-def _rain_after(fid, day, sensors):
+def _rain_after(fid, day, sensors, hourly=None):
     p = rules()['protection'];start = p['assumed_treatment_hour_local'];total, known = 0.0, 0
     for offset in (0, 1):
-        rows, _ = _day_hours(fid, day+timedelta(days=offset), sensors)
+        rows, _ = _day_hours(fid, day+timedelta(days=offset), sensors, hourly)
         if rows is None:continue
         for h, t, wet, rain in rows:
             elapsed = offset*24+h-start
@@ -375,18 +471,29 @@ def _temp(values):
     return f'{sign(lo)} °C' if lo == hi else f'{sign(lo)}…{sign(hi)} °C, в среднем {sign(mean)} °C'
 
 
-def _protections(fid, treatments, sensors):
+def _protections(fid, treatments, sensors, hourly=None):
     p = rules()['protection'];out = []
     for t in treatments:
         if t['id'] != fid or t['kind'] not in p['kinds']:continue
-        d = date.fromisoformat(t['date']);rain, known = _rain_after(fid, d, sensors)
+        d = date.fromisoformat(t['date']);rain, known = _rain_after(fid, d, sensors, hourly)
         voided = known and rain >= p['washoff_rain_mm']
         out.append({'date': t['date'], 'product': t['product'], 'protected_until': (d+timedelta(days=p['days']-1)).isoformat(),
                     'voided': voided, 'rain_after_mm': rain if known else None})
     return out
 
 
-def evaluate(field, day, treatments, foci, marks, sensors):
+def weather_episode(rows, disease, partial_fraction):
+    """Return wet-hour temperatures and whether the full weather threshold was met."""
+    wet = [temp for _, temp, is_wet, _ in rows if is_wet]
+    if not wet or not disease['temp_min'] <= sum(wet)/len(wet) <= disease['temp_max']:
+        return None
+    threshold = disease['wet_hours']
+    if len(wet) < math.ceil(threshold*partial_fraction):
+        return None
+    return wet, len(wet) >= threshold
+
+
+def evaluate(field, day, treatments, foci, marks, sensors, *, hourly=None):
     """Status for one recorded field on one local day."""
     r = rules();fid = field['id']
     base = {'id': fid, 'field_name': field.get('field_name', ''), 'crop': field['crop'], 'sowing_date': field['sowing_date'],
@@ -394,7 +501,7 @@ def evaluate(field, day, treatments, foci, marks, sensors):
             'data_source': 'era5_sector', 'data_source_label': ERA5_LABEL, 'last_fungicide': None}
     phase = _phase_on(field, day)
     if phase:base.update(phase=phase['phase'], phase_date=phase['date'])
-    protections = [p for p in _protections(fid, treatments, sensors) if date.fromisoformat(p['date']) <= day]
+    protections = [p for p in _protections(fid, treatments, sensors, hourly) if date.fromisoformat(p['date']) <= day]
     if protections:base['last_fungicide'] = protections[-1]
     if field['crop'] not in r['crops']:
         base.update(status='no_rules', data_source=None, data_source_label=None,
@@ -404,7 +511,7 @@ def evaluate(field, day, treatments, foci, marks, sensors):
     lookback = [day-timedelta(days=i) for i in range(r['lookback_days']-1, -1, -1)]
     hours, sources = {}, set()
     for d in lookback:
-        rows, src = _day_hours(fid, d, sensors)
+        rows, src = _day_hours(fid, d, sensors, hourly)
         if rows is not None:hours[d] = rows;sources.add(src)
     sensor = sorted(s for s in sources if s.startswith('sensor:'))
     if sensor:
@@ -416,13 +523,9 @@ def evaluate(field, day, treatments, foci, marks, sensors):
     for dz in r['diseases']:
         events = []
         for d in sorted(hours):
-            wet = [t for h, t, w, rain in hours[d] if w]
-            if not wet:continue
-            mean = sum(wet)/len(wet)
-            in_range = dz['temp_min'] <= mean <= dz['temp_max']
-            full = len(wet) >= dz['wet_hours'] and in_range
-            partial = not full and in_range and len(wet) >= math.ceil(dz['wet_hours']*r['partial_fraction'])
-            if not (full or partial):continue
+            episode = weather_episode(hours[d], dz, r['partial_fraction'])
+            if episode is None:continue
+            wet, full = episode
             ph = _phase_on(field, d)
             susceptible = ph is not None and order[ph['phase']] >= order[dz['susceptible_from']]
             covers = [p for p in protections if not p['voided'] and p['date'] <= d.isoformat() <= p['protected_until']]
@@ -458,6 +561,8 @@ def evaluate(field, day, treatments, foci, marks, sensors):
                 text = f'{dz["name"]}: условия ' + ', '.join(_fmt(e['_day']) for e in covered) + f' пришлись на защиту фунгицидом {_fmt(date.fromisoformat(covered[0]["protected_by"]))}'
             elif early:
                 text = f'{dz["name"]}: условия ' + ', '.join(_fmt(e['_day']) for e in early) + f' — до фазы «{dz["susceptible_from"]}»'
+        if status == 'normal' and len(hours) < len(lookback):
+            status = 'no_data'
         statuses.append(status)
         if by:inspect.append(by)
         if start and by and start <= by:starts.append(start)
@@ -478,7 +583,7 @@ def evaluate(field, day, treatments, foci, marks, sensors):
     tail = []
     if base['phase']:tail.append(f'фаза — {base["phase"]}')
     else:tail.append('фаза на дату не указана')
-    if not protections:tail.append('фунгицида не было')
+    if not protections:tail.append('в учёте нет записи о внесении фунгицида')
     else:
         p = protections[-1]
         if p['voided']:tail.append(f'фунгицид {_fmt(date.fromisoformat(p["date"]))} смыт дождём {str(p["rain_after_mm"]).replace(".", ",")} мм')
@@ -486,7 +591,8 @@ def evaluate(field, day, treatments, foci, marks, sensors):
         else:tail.append(f'фунгицид {_fmt(date.fromisoformat(p["date"]))}, защита закончилась {_fmt(date.fromisoformat(p["protected_until"]))}')
     notes = base.pop('_notes', [])
     if status == 'normal':reasons = notes or [f'Условий для болезней листа за {r["lookback_days"]} дней нет']
-    if not hours:reasons.insert(0, 'Нет погодных данных за период расчёта')
+    if len(hours) < len(lookback):
+        reasons.append(f'Погода доступна за {len(hours)} из {len(lookback)} суток. Оценка за всё окно неполная.')
     base.update(status=status, reasons=reasons + ['; '.join(tail).capitalize()],
                 inspect_by=min(inspect).isoformat() if status in ('risk', 'check') and inspect else None)
     # Window start only when it belongs to the same deadline: earliest symptom date not later than inspect_by.
@@ -502,7 +608,7 @@ def _active_records(store, source):
         if errors:raise ValueError('Демонстрационный пример повреждён')
         return parsed, {'kind': 'example', 'label': 'ПРИМЕР для демонстрации — не данные хозяйства, в журнал не сохраняется',
                         'filename': EXAMPLE_PATH.name, 'sha256': _sha(records_example().decode('utf-8'))}
-    imports = store.records(RECORDS, STREAM) if store else []
+    imports = [r for r in store.records(RECORDS, STREAM) if not r['payload'].get('field_scope')] if store else []
     if not imports:return {'fields': [], 'treatments': [], 'foci': []}, {'kind': 'none', 'label': 'Учёт хозяйства ещё не загружен'}
     last = imports[-1];p = last['payload']
     return p, {'kind': 'journal', 'label': f'Учёт хозяйства: {p["filename"]}', 'filename': p['filename'],
@@ -523,13 +629,13 @@ def risk_view(store, date, source):
         raise ValueError('Дата вне архива погоды. Доступно: ' + '; '.join(f'{c["label"]} {c["start"]} — {c["end"]}' for c in coverage))
     r = rules()
     records, meta = _active_records(store, source)
-    marks = [m['payload'] for m in (store.records(MARK, STREAM) if store else [])]
-    use_marks = marks if source == 'journal' else []
-    sensors = _sensor_days(store)
+    journal = store if source == 'journal' else None
+    marks = [m['payload'] for m in (journal.records(MARK, STREAM) if journal else [])]
+    sensors = _sensor_days(journal)
     fields = []
     for fid in outlines():
         field = next((f for f in records['fields'] if f['id'] == fid), None)
-        if field:item = evaluate(field, day, records['treatments'], records['foci'], use_marks, sensors)
+        if field:item = evaluate(field, day, records['treatments'], records['foci'], marks, sensors)
         else:
             item = {'id': fid, 'field_name': '', 'crop': None, 'phase': None, 'phase_date': None, 'sowing_date': None,
                     'status': 'no_data', 'reasons': ['Нет данных учёта по этой обводке'], 'inspect_by': None,
@@ -548,7 +654,7 @@ def risk_view(store, date, source):
         seen = _D.fromisoformat(m['observed_on'])
         for back in range(1, window+1):
             d = seen-timedelta(days=back)
-            if d in days and _status_on(m['fid'], d, records, use_marks, sensors) in ('risk', 'check'):after_signal += 1;break
+            if d in days and _status_on(m['fid'], d, records, marks, sensors) in ('risk', 'check'):after_signal += 1;break
     return {
         'date': day.isoformat(), 'source': meta,
         'rules': {'status': r['status'], 'version': r['version'], 'note': r['note'], 'lookback_days': r['lookback_days'],

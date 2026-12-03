@@ -1,12 +1,50 @@
 /* Main flows: forecast, planning a treatment, inspection with «обработать», marking it applied, alarming journal, passport, brief.
    Run: node web/workstation/checks/flows.js — prints each step; exit code 1 on page errors. */
 const {chromium}=require('playwright');
+const assert=require('node:assert/strict');
 const path=require('path');/* WORKSTATION_URL=http://127.0.0.1:8770/workstation/ checks the served page under the server's CSP; default is the file. */
 const PAGE=process.env.WORKSTATION_URL||'file://'+path.resolve(__dirname,'../index.html');
 
-(async()=>{const b=await chromium.launch();const p=await b.newPage({viewport:{width:1440,height:900}});const errs=[];p.on('pageerror',e=>errs.push(e.message));p.on('console',m=>{if(m.type()==='error')errs.push(m.text())});
+(async()=>{const b=await chromium.launch({channel:process.env.BROWSER_CHANNEL});const p=await b.newPage({viewport:{width:1440,height:900}});const errs=[];p.on('pageerror',e=>errs.push(e.message));p.on('console',m=>{if(m.type()==='error')errs.push(m.text()+' '+m.location().url)});
 const U=PAGE;const log=(...a)=>console.log(...a);
-await p.goto(U+'#today');await p.waitForTimeout(400);
+const served=!PAGE.startsWith('file:');
+if(served){
+  await p.goto(U+'#today');
+  await p.locator('#farm-today-date').waitFor();
+  assert.equal(await p.locator('.example').isVisible(),false);
+  const field=p.locator('#farm-parcels [data-parcel]').first();
+  if(await field.count()){
+    const [number]=(await field.getAttribute('data-parcel')).split('|');
+    await p.keyboard.press('Control+k');await p.fill('#pal-q','Поле №'+number);await p.keyboard.press('Enter');
+    await p.locator('#farm-parcels details[open] [data-parcel]').first().waitFor();
+    assert.match(await p.locator('#farm-parcels details[open]').innerText(),new RegExp('Поле '+number+' '));
+  }
+  await p.click('nav [data-nav="season"]');
+  const catalogue=await (await p.request.get(new URL('/api/scouting/field-context-index',U).href)).json();
+  if(catalogue.length)await p.locator('.archive-fields a').first().waitFor();
+  else await p.getByText(/нет полей с подтверждённым сопоставлением/).waitFor();
+  assert.equal(await p.locator('.archive-fields a').count(),catalogue.length);
+  for(const row of catalogue)assert.equal(await p.locator('.archive-fields').getByRole('link',{name:new RegExp('Поле №'+row.field_number+' ')}).getAttribute('href'),'/scouting#map?area='+row.fid+'&card=season');
+  await p.click('nav [data-nav="data"]');await p.getByRole('button',{name:'Открыть учебный пример'}).click();
+  await p.locator('#leave-example').click();await p.locator('#farm-today-date').waitFor();
+  assert.ok(!await p.locator('.digest').count());
+  const shell=async()=>p.locator('#agro-top').evaluate(top=>{
+    const nav=document.getElementById('rail');
+    return {headerHeight:top.getBoundingClientRect().height, background:getComputedStyle(top).backgroundColor,
+      railWidth:nav.getBoundingClientRect().width, railBackground:getComputedStyle(nav).backgroundColor,
+      entries:[...nav.querySelectorAll('[data-shell-section]')].map(entry=>entry.dataset.shellSection)};
+  });
+  const commonShell=await shell();
+  for(const [name,route] of [['Карта','/scouting#map'],['Выезд','/scouting#plan'],['Журнал','/scouting/inspections']]){
+    await p.getByRole('navigation',{name:'Разделы'}).getByRole('link',{name,exact:true}).click();
+    assert.ok(p.url().includes(route));
+    await p.getByRole('navigation',{name:'Разделы'}).getByRole('link',{name,exact:true}).waitFor();
+    assert.deepEqual(await shell(),commonShell);
+    await p.goBack();await p.locator('#farm-today-date').waitFor();
+  }
+  log('Farm navigation and field archive:',catalogue.length);
+}
+await p.goto(U+(served?'#example':'#today'));await p.locator('.digest').waitFor();
 log('digest:',(await p.textContent('.digest')).replace(/\s+/g,' '));
 
 // select R02 via palette, check forecast box

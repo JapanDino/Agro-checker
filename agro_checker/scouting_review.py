@@ -27,16 +27,21 @@ def checked(path):
 
 def latest_release(as_of,directory):
     directory=Path(directory)
-    paths=sorted((directory/'releases').glob('????-??-??.json'))
-    if not paths:
+    paths = sorted((directory/'releases').glob('????-??-??.json'), reverse=True)
+    for path in paths:
+        if path.stem > as_of.astimezone(timezone.utc).date().isoformat():
+            continue
+        envelope = checked(path)
+        release = envelope['payload']
+        if instant(release['issued_at_utc']) <= as_of:
+            break
+    else:
         return None
-    envelope=checked(paths[-1]);release=envelope['payload'];protocol=checked(directory/'frozen/protocol.json')
+    protocol = checked(directory/'frozen/protocol.json')
     if release['protocol_sha256']!=protocol['sha256'] or release['kind']!='prospective_satellite_comparison':
         raise ValueError('Wrong forecast protocol')
     if protocol['payload']['geometry_sha256']!=scout.archive()[0]['contours_sha256']:
         raise ValueError('Different forecast geometry')
-    if instant(release['issued_at_utc'])>as_of:
-        return None
     pool={v['fid'] for v in release['candidates']}
     if (set(release['selected'])!={'baseline','candidate'} or
         any(len(v)!=release['slots_each'] or len(set(v))!=len(v) or not set(v)<=pool for v in release['selected'].values())):
@@ -96,12 +101,19 @@ def forecast(fid,as_of,directory=STUDY):
             selected_candidate=fid in r['selected']['candidate'] if fid in pool else None,
             meaning='future_satellite_decline_not_inspection_usefulness',outcome=None)
         final=directory/'evaluations'/(r['anchor_acquisition_date']+'.json')
-        if final.exists():
-            evaluation=checked(final)['payload']
-            if evaluation['release_sha256']!=envelope['sha256']:raise ValueError('Evaluation/release mismatch')
-            outcome=next((v for v in evaluation['outcomes'] if v['fid']==fid),None)
-            result.update(status='finalised',outcome=outcome)
-        elif as_of>=instant(r['target_window']['finalisation_not_before_utc']):result['status']='awaiting_evaluation_data'
+        deadline = instant(r['target_window']['finalisation_not_before_utc'])
+        if as_of >= deadline:
+            result['status'] = 'awaiting_evaluation_data'
+            if final.exists():
+                evaluation = checked(final)['payload']
+                if evaluation['release_sha256'] != envelope['sha256']:
+                    raise ValueError('Evaluation/release mismatch')
+                published = instant(evaluation['evaluated_at_utc'])
+                if published < deadline:
+                    raise ValueError('Evaluation before the end of the observation window')
+                if published <= as_of:
+                    outcome = next((row for row in evaluation['outcomes'] if row['fid'] == fid), None)
+                    result.update(status='finalised', outcome=outcome)
         if not result['input_available']:result['status']='not_in_input_pool'
         return result
     except (OSError,ValueError,KeyError,TypeError):

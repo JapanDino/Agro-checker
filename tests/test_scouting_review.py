@@ -1,5 +1,6 @@
 """Read-only review card, explicit spatial scopes, no ML dependency or journal seeds."""
-from datetime import datetime,timezone
+from datetime import datetime,timedelta,timezone
+import hashlib
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from threading import Thread
@@ -51,6 +52,36 @@ class ReviewTest(unittest.TestCase):
         v=r.forecast('R20',NOW)
         self.assertTrue(v['selected_baseline']);self.assertTrue(v['selected_candidate'])
         self.assertEqual(v['status'],'pending');self.assertIsNone(v['outcome'])
+
+    def test_historical_views_use_only_releases_and_outcomes_already_published(self):
+        with TemporaryDirectory() as folder:
+            directory = Path(folder)
+            def store(relative, payload):
+                path = directory / relative
+                path.parent.mkdir(exist_ok=True)
+                raw = json.dumps(payload, sort_keys=True, ensure_ascii=False, separators=(',', ':')).encode()
+                digest = hashlib.sha256(raw).hexdigest()
+                path.write_text(json.dumps({'sha256': digest, 'payload': payload}), encoding='utf-8')
+                return digest
+
+            protocol = r.checked(r.STUDY/'frozen/protocol.json')['payload']
+            store('frozen/protocol.json', protocol)
+            release = r.checked(r.STUDY/'releases/2026-11-08.json')['payload']
+            digest = store('releases/2026-11-08.json', release)
+            deadline = r.instant(release['target_window']['finalisation_not_before_utc'])
+            published = deadline + timedelta(hours=2)
+            # A newer acquisition was published later; the prior release remains visible until then.
+            store('releases/2026-11-09.json', {**release, 'anchor_acquisition_date': '2026-11-09',
+                                               'issued_at_utc': (published+timedelta(hours=1)).isoformat()})
+            outcome = {'fid': 'R20', 'outcome': None, 'reason': 'no_usable_same_baseline_target'}
+            store('evaluations/2026-11-08.json', {'release_sha256': digest,
+                'evaluated_at_utc': published.isoformat(), 'outcomes': [outcome]})
+            for when, expected in [(NOW, 'pending'), (deadline, 'awaiting_evaluation_data'),
+                                   (published, 'finalised')]:
+                with self.subTest(when=when):
+                    result = r.forecast('R20', when, directory)
+                    self.assertEqual(result['status'], expected)
+                    self.assertEqual(result['outcome'], outcome if when == published else None)
 
     def test_missing_forecast_is_not_a_negative_and_corruption_never_falls_back(self):
         with TemporaryDirectory() as directory:

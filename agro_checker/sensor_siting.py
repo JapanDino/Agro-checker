@@ -17,6 +17,8 @@ from shapely import transform as shp_transform
 from shapely.ops import nearest_points
 
 from .pipeline import ROOT
+from . import farm_scouting
+from .sector_refresh import sha
 
 ASSETS = ROOT/'web/scouting/assets'
 STREAM = 'farm-scouting-01'
@@ -37,6 +39,7 @@ TO_UTM = Transformer.from_crs(4326, 32637, always_xy=True)
 TO_GEO = Transformer.from_crs(32637, 4326, always_xy=True)
 MERC_TO_UTM = Transformer.from_crs(3857, 32637, always_xy=True)
 GEO_TO_MERC = Transformer.from_crs(4326, 3857, always_xy=True)
+MERC_TO_GEO = Transformer.from_crs(3857, 4326, always_xy=True)
 METHOD = ('Прозрачные баллы, не обученная модель: очаг с координатами 3, нижняя точка DSM 2, '
           'точка у высоких объектов 2, верхняя (контрольная) точка 1; +2 точке в пределах 150 м '
           'от записанного очага. Точки ближе 60 м объединяются, остаётся до четырёх. '
@@ -94,6 +97,37 @@ def outline(fid):
     raise ValueError('Неизвестная площадь')
 
 
+def imported_boundaries(directory):
+    path = directory/'sensor-boundaries.geojson'
+    if not path.is_file():
+        return {}
+    data = json.loads(path.read_text(encoding='utf-8'))
+    package = directory/'scouting-import.json'
+    if (data.get('schema_version') != 1 or not package.is_file()
+            or data.get('scouting_import_sha256') != sha(package)):
+        return {}
+    return {feature['properties']['id']: feature for feature in data['features']}
+
+
+def field_list(boundaries):
+    return [{'id': fid, 'field': feature['properties']['field'],
+             'area_ha': feature['properties']['area_ha']} for fid, feature in boundaries.items()]
+
+
+def journal_fields(boundaries):
+    fields = []
+    for item in field_list(boundaries):
+        feature = boundaries[item['id']]
+        point = shape(feature['geometry']).representative_point()
+        fields.append({**item, 'reference': {'latitude': point.y, 'longitude': point.x},
+                       'boundary': map_boundary(feature)})
+    return fields
+
+
+def map_boundary(feature):
+    return {'type': 'Feature', 'geometry': feature['geometry'], 'properties': {'id': feature['properties']['id']}}
+
+
 def _site(kind, x, y, reasons, extra=None):
     lon, lat = TO_GEO.transform(x, y)
     return {'kind': kind, 'name': NAMES[kind], 'latitude': lat, 'longitude': lon, 'x': x, 'y': y,
@@ -112,8 +146,7 @@ def _inside(poly, x, y, margin=15):
 
 
 # ── factors ──
-def relief(fid, poly):
-    feature = context()['features'][fid]
+def relief(feature, poly):
     spread = feature['dsm'].get('base_p10_p90_m')
     sites = []
     for c in feature.get('candidate_sites', []):
@@ -126,7 +159,8 @@ def relief(fid, poly):
                        'для сравнения с низиной.']
         sites.append(_site(c['kind'], x, y, reasons, {'surface_height_m': c['surface_height_m']}))
     if sites:
-        summary = (f'Перепад поверхности внутри ядра обводки {spread[0]:.1f}–{spread[1]:.1f} м (p10–p90). '
+        selection = feature['dsm'].get('core_p10_p90_m') or spread
+        summary = (f'Высота поверхности в пределах расчётной зоны {selection[0]:.1f}–{selection[1]:.1f} м (p10–p90). '
                    'Предложены нижняя и верхняя точки.')
         status = 'used'
     else:
@@ -160,11 +194,13 @@ def _components(mask):
     return out
 
 
-def tall_objects(fid, poly):
-    spread = context()['features'][fid]['dsm'].get('base_p10_p90_m')
+def tall_objects(feature, poly):
+    spread = feature['dsm'].get('base_p10_p90_m')
     base = {'id': 'tall_objects', 'name': 'Лесополосы и высокие объекты',
             'details': {'source': 'terrain.png — отображение Copernicus DSM 30 м, высота восстановлена из цветовой шкалы',
                         'threshold_m': TALL_M, 'search_zone_m': ZONE_M}}
+    if not spread and 'field' in feature:
+        return {**base, 'status': 'unavailable', 'summary': 'Внутри поля мало ячеек DSM для оценки уровня поверхности.'}, []
     if not spread or spread[1]-spread[0] > FLAT_SPREAD_M:
         return {**base, 'status': 'unavailable',
                 'summary': ('Площадь на склоне: по сетке 30 м выступ лесополосы не отличить от формы рельефа. '
@@ -237,14 +273,27 @@ def soil(fid):
                 'details': {}}
     share = sum(v <= clay for v in farm)/len(farm)
     heavier = share >= .5
-    summary = (f'Глина 0–5 см ≈ {clay:.0f} % ({"тяжелее" if heavier else "легче"} половины площадей хозяйства), pH ≈ {ph:.1f}. '
-               + ('На более глинистой почве поверхность дольше остаётся влажной (гипотеза): площадь стоит раньше в очереди на узел. '
-                  if heavier else '')
-               + 'Сетка 250 м: внутри площади место узла не уточняет.')
+    ph_summary = f', pH ≈ {ph:.1f}' if ph is not None else ''
+    summary = (f'Глина 0–5 см ≈ {clay:.0f} % ({"тяжелее" if heavier else "легче"} половины площадей хозяйства)'
+               f'{ph_summary}. SoilGrids с шагом 250 м описывает почву поля. '
+               'При выборе и ранжировании точек этот слой не используется.')
     return {'id': 'soil', 'name': 'Почва', 'status': 'used', 'summary': summary,
             'details': {'source': 'SoilGrids 2.0, модель 250 м, не лабораторный анализ', 'clay_0_5cm_pct': round(clay, 1),
                         'ph_0_5cm': round(ph, 2) if ph is not None else None, 'farm_clay_rank_share': round(share, 2),
                         'heavier_than_farm_median': heavier}}
+
+
+def imported_soil(feature):
+    soil = feature['soil']
+    clay, ph = soil['clay_0_5cm_pct'], soil['ph_0_5cm']
+    values = [label for label in (
+        f'глина ≈ {clay:.0f} %' if clay is not None else None,
+        f'pH ≈ {ph:.1f}' if ph is not None else None,
+    ) if label is not None]
+    summary = ('Верхний слой 0–5 см · '+', '.join(values)+'. Почва не участвует в ранжировании точек.'
+               if values else 'Нет оценки SoilGrids для поля.')
+    return {'id': 'soil', 'name': 'Почва', 'status': 'used' if values else 'no_data', 'summary': summary,
+            'details': {'source': 'SoilGrids 2.0, сетка 250 м', **soil}}
 
 
 def _foci(store, fid):
@@ -252,12 +301,19 @@ def _foci(store, fid):
     if store is None:
         return out
     try:
-        imports = store.records(IMPORT_KIND)
+        imports = [row for row in store.records(IMPORT_KIND)
+                   if row['payload'].get('field_scope') in (None, fid)]
     except Exception:
         imports = []
     if imports:
         latest = max(imports, key=lambda r: r.get('recorded_at_utc', ''))
-        for row in (latest.get('payload') or {}).get('rows') or []:
+        payload = latest.get('payload') or {}
+        for focus in payload.get('foci', []):
+            if focus['id'] == fid:
+                point = focus.get('point') or {}
+                out.append({'source': 'import', 'date': focus['date'], 'disease': focus['disease'],
+                            'latitude': point.get('latitude'), 'longitude': point.get('longitude')})
+        for row in payload.get('rows') or []:
             if isinstance(row, dict) and row.get('type') == 'focus' and row.get('fid') == fid:
                 out.append({'source': 'import', 'date': row.get('date'), 'disease': row.get('disease'),
                             'latitude': row.get('latitude'), 'longitude': row.get('longitude')})
@@ -322,11 +378,19 @@ def _merge(sites):
     return kept[:4]
 
 
-def siting(store, fid):
-    feature, geo, poly = outline(fid)
-    f_relief, sites = relief(fid, poly)
-    f_tall, shelter = tall_objects(fid, poly)
-    f_soil = soil(fid)
+def siting(store, fid, boundaries=None):
+    imported = (boundaries or {}).get(fid)
+    if imported:
+        feature = imported
+        poly = shp_transform(shape(feature['geometry']), TO_UTM.transform, interleaved=False)
+        terrain = feature['properties']
+        f_soil = imported_soil(terrain)
+    else:
+        feature, _, poly = outline(fid)
+        terrain = context()['features'][fid]
+        f_soil = soil(fid)
+    f_relief, sites = relief(terrain, poly)
+    f_tall, shelter = tall_objects(terrain, poly)
     f_foci, focus_sites, focus_xy = foci(store, fid, poly)
     sites = focus_sites+sites+shelter
     for s in sites:
@@ -341,16 +405,44 @@ def siting(store, fid):
                     'latitude': round(s['latitude'], 7), 'longitude': round(s['longitude'], 7),
                     'score': s['score'], 'reasons': s['reasons'], 'status': STATUS,
                     **{k: s[k] for k in ('surface_height_m', 'object_rise_m', 'object_linear') if k in s}})
+    if store is not None and out:
+        journal = farm_scouting.listing(store)
+        tasks = [task for task in journal['tasks'] if task['payload']['place']['fragment'] == fid]
+        for site in out:
+            # A journal cell can contain several different sensor points.
+            matching = []
+            for task in tasks:
+                place = task['payload']['place']
+                if place.get('source') == 'manual_point_not_measured_gps' and all(
+                    abs(place[key]-site[key]) <= 0.0000001 for key in ('latitude', 'longitude')
+                ):
+                    matching.append(task['id'])
+            task_ids = set(matching)
+            visits = sorted((visit for visit in journal['visits'] if visit['payload']['task_id'] in task_ids),
+                            key=lambda visit: (visit['payload']['observed_at_utc'], visit['recorded_at_utc']),
+                            reverse=True)
+            visited = {visit['payload']['task_id'] for visit in visits}
+            latest = next((visit for visit in visits if visit['payload']['photos']), visits[0] if visits else None)
+            site['inspection'] = {
+                'task_ids': matching[::-1],
+                'pending_task_id': next((task_id for task_id in reversed(matching) if task_id not in visited), None),
+                'visit': {'id': latest['id'], 'task_id': latest['payload']['task_id'],
+                          'has_photo': bool(latest['payload']['photos'])} if latest else None
+            }
     if out:
         first = out[0]
         recommendation = f'Сначала осмотреть точку «{first["name"].lower()}»: {first["reasons"][0][0].lower()}{first["reasons"][0][1:]}'
     else:
         recommendation = ('По открытым данным место внутри площади не выделяется: точку для узла выбирают на месте, '
                           'с учётом доступа, связи и записанных очагов.')
-    return {'fid': fid, 'area_ha': feature['properties'].get('traced_area_ha'),
+    properties = feature['properties']
+    boundary = map_boundary(feature) if imported else None
+    return {'fid': fid, 'area_ha': properties['area_ha'] if imported else properties.get('traced_area_ha'),
+            'field': properties.get('field'), 'boundary': boundary,
             'factors': [f_relief, f_tall, f_soil, f_foci], 'sites': out, 'recommendation': recommendation,
             'method': METHOD,
-            'limitations': ['Обводки приблизительные, восстановлены по скриншоту; границы и культура не подтверждены.',
+            'limitations': [('Граница из карты АгроМон за 2025 год, географическая привязка приблизительная.'
+                             if imported else 'Обводки приблизительные, восстановлены по скриншоту; границы и культура не подтверждены.'),
                             'DSM 30 м включает растительность и постройки; узкая лесополоса может не проявиться, а постройка — выглядеть как полоса.',
                             'Влияние низин, лесополос и почвы на увлажнение листа — гипотеза, её проверяет узел на пилоте.',
                             'Точки — места для осмотра, а не точки монтажа: доступ, связь, питание и безопасность проверяет человек.']}

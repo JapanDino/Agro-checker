@@ -61,9 +61,15 @@ def main():
     for m in modules(['scouting_server','farm_workspace','farm_scouting']):copy('agro_checker/'+m+'.py')
     copy('agro_checker/__init__.py')
     for p in (ROOT/'web/scouting').rglob('*'):
-        if p.is_file() and p.suffix in {'.html','.js','.css','.jpg','.png','.txt','.json','.woff2'}:copy(p)
+        if p.is_file() and p.suffix in {'.html','.js','.css','.jpg','.png','.svg','.txt','.json','.woff2'}:copy(p)
     for filename, _ in WORKSTATION_FILES.values():
         copy('web/workstation/'+filename)
+    copy('config/field_risk_rules.json')
+    copy('models/leaf-wetness-inrae.json')
+    for name in ('station', 'station_extended', 'grid', 'seamless', 'test', 'night-duration', 'night-test', 'scouting'):
+        copy(f'models/wetness-v2/{name}.json')
+    for source in ('era5', 'seamless'):
+        copy(f'data/farm-research/field4-{source}-2024.json')
     for name in ['protocol.json','summary.json','satellite.json']:copy('data/farm-research/area-context/'+name)
     copy('data/farm-research/reconstruction/approximate-areas.geojson')
     for p in (ROOT/'data/farm-research/scouting-workspace-2026-10-22').glob('era5-*.json'):copy(p)
@@ -78,6 +84,8 @@ def main():
     copy('tests/test_farm_workspace.py')
     dependencies={}
     if not list(WHEELS.glob('*.whl')):raise ValueError('Download Windows/Python3.13 wheels into '+str(WHEELS))
+    if not any(WHEELS.glob('tzdata-*.whl')):
+        raise ValueError('Include the tzdata wheel from requirements-scouting-lock.txt for local station times on Windows.')
     for p in WHEELS.glob('*.whl'):
         copy(p,'wheels/'+p.name)
         with zipfile.ZipFile(p) as z:

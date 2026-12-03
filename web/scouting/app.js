@@ -4,7 +4,8 @@
   const S = {step:6, fid:'R11', metric:'ndmi', detail:null, data:null, geometry:null, relative:null, selectedLocation:null, placeComparison:null, task:null, series:null, busy:false, locationPending:false, visitPreview:false, comparison:null, commonBusy:false,locationConfirmed:false,compareView:"pair"};
   const drafts = new Map();let detailRun = 0, historyRun = 0, locationRun = 0, routeRun = 0, draftKey = '', taskRequest = '', commonRun = 0;
   let reviewRun=0,reviewKey='',reviewData=null;
-  const date = v => new Date(v).toLocaleDateString('ru-RU',{timeZone:'Europe/Moscow'});
+  let linkedVisit=null,lastMapArea=S.fid,mapField=null;
+  const date = v => v!=null&&Number.isFinite(new Date(v).getTime()) ? new Date(v).toLocaleDateString('ru-RU',{timeZone:'Europe/Moscow'}) : '—';
   const datetime = v => new Date(v).toLocaleString('ru-RU',{timeZone:'Europe/Moscow',dateStyle:'medium',timeStyle:'short'});
   const num = (v,d=3) => typeof v === 'number' && Number.isFinite(v) ? v.toFixed(d).replace('.',',') : '—';
   const signed = v => typeof v === 'number' ? (v>0?'+':'')+num(v) : '—';
@@ -17,26 +18,48 @@
   const routes=['','map','changes','task','history','plan','today'];
   const inspectionsOnly=location.pathname==='/scouting/inspections';
   const requestedArea=new URLSearchParams(location.search).get('field');
-  const fieldFilter=inspectionsOnly&&/^R\d{2}$/.test(requestedArea||'')?requestedArea:null;
-  if(inspectionsOnly)document.body.classList.add('scouting-inspections');
+  const fieldFilter=inspectionsOnly&&/^(?:R\d{2}|A\d{2}-\d+)$/.test(requestedArea||'')?requestedArea:null;
+  if(inspectionsOnly)document.body.classList.add('scouting-inspections',window.parent===window?'inspections-standalone':'inspections-embedded');
+  const help=$('scouting-help');
+  document.addEventListener('click',e=>{if(help.open&&(!help.contains(e.target)||e.target.closest('.scouting-help-links')))help.open=false;});
+  help.addEventListener('keydown',e=>{if(e.key==='Escape'){help.open=false;help.querySelector('summary').focus();}});
+  document.querySelector('.skip-link').addEventListener('click',e=>{
+    e.preventDefault();
+    const target=$('workspace').hidden?$('loading'):$('workspace').querySelector('[data-panel]:not([hidden])');
+    if(target){target.tabIndex=-1;target.focus();}
+  });
   $('back-to-inspections').addEventListener('click',()=>go(6));
+  const farmMap=()=>$('map-layer').value==='fields';
   function writeRoute(replace=false){
     if(!S.data)return;
     const query=new URLSearchParams({area:S.fid,period:$('period').value,metric:S.metric});
+    if(S.step===1&&$('field-context-dialog').open&&$('field-context-dialog').dataset.fid===S.fid)query.set('card','season');
     if(S.comparison?.pair){query.set('before',S.comparison.pair.before.id);query.set('after',S.comparison.pair.after.id);}
     if((S.step===2||S.step===3)&&S.locationConfirmed)query.set('point',S.relative?JSON.stringify(S.relative):'reference');
     if(S.step===4&&S.task)query.set('task',S.task.id);
-    const hash=S.step===6?'#today':'#'+routes[S.step]+'?'+query;
+    if(S.step===4&&linkedVisit&&linkedVisit.taskId===S.task?.id)query.set('visit',linkedVisit.id);
+    let hash=S.step===6?'#today':'#'+routes[S.step]+'?'+query;
+    if(S.step===1&&farmMap()){
+      const fields=new URLSearchParams({layer:'fields'});
+      if(mapField)fields.set('field',mapField.id);
+      hash='#map?'+fields;
+    }else if(S.step===1&&!['ndmi','ndvi'].includes($('map-layer').value)){
+      query.set('layer',$('map-layer').value);hash='#map?'+query;
+    }
     if(location.hash!==hash)history[replace?'replaceState':'pushState'](null,'',hash);
   }
   function context(){
-    if(S.data)document.title=`${S.fid} · ${$('page-title').textContent} · AgroPulse`;
+    const fieldView=S.step===1&&farmMap();
+    const name=fieldView?(mapField?'Поле № '+mapField.field:'Поля АгроМон'):S.fid;
+    if(S.data)document.title=`${name} · ${$('page-title').textContent} · AgroPulse`;
     if($('period-mobile'))$('period-mobile').value=$('period').value;
-    $('context-area').textContent=S.fid;$('focus-label').textContent=S.fid;
-    $('context-period').textContent=S.data?.periods.find(p=>p.id===$('period').value)?.label.replace('Последние 90 дней 2026','Июль–октябрь 2026')||'Архив';
+    $('context-area').textContent=name;
+    $('focus-label').textContent=fieldView?(mapField?'К полю № '+mapField.field:'К выбранному полю'):'К площади '+S.fid;
+    $('focus-map').disabled=fieldView&&!mapField;
+    $('context-period').textContent=fieldView?'Карта 2025':S.data?.periods.find(p=>p.id===$('period').value)?.label.replace('Последние 90 дней 2026','Июль–октябрь 2026')||'Архив';
     $('imagery-column')?.setAttribute('aria-busy',String(S.commonBusy||!S.detail?.pair));
-    $('mobile-action').hidden=!S.data||S.step===6;$('start-demo').disabled=!S.data||S.busy||S.commonBusy;
-    if(S.step===6)return;
+    $('mobile-action').hidden=!S.data||S.step===6||fieldView;$('start-demo').disabled=!S.data||S.busy||S.commonBusy;
+    if(S.step===6||fieldView)return;
     const plan=S.planner?.state()||{};
     const copy={1:[`Площадь ${S.fid}`,'Архивное сравнение','Смотреть снимки →'],2:[`${S.fid} · окно 60 м`,S.locationConfirmed?'Место подтверждено':S.detail?.pair?'Выберите место для проверки':'Проверяем снимки',S.locationConfirmed?'Создать задачу →':'Выбрать место →'],3:[`Задача · ${S.fid}`,'Сохраняем вопрос и основание','Сохранить →'],4:[`История · ${S.fid}`,S.task?'Выбранное место':'Посещений пока нет',S.task?'Записать результат':'Выбрать место →'],5:['Выезд',plan.saving?'Сохраняем план…':plan.hasDraft?'Проверьте название и места':plan.hasReport?'Готовый маршрутный лист':'Места и вопросы для выезда',plan.hasReport&&!plan.hasDraft?'Скачать лист ↓':'Сохранить план →']}[S.step];
     $('mobile-action-title').textContent=copy[0];$('mobile-action-note').textContent=copy[1];$('mobile-primary').textContent=copy[2];
@@ -51,7 +74,7 @@
     if(path==='/api/scouting/state')await saveOfflineWorkspace(data);
     return data;
   }
-  let todayRun=0,manualRequest='',manualPicker=null,manualCoordinates=null;
+  let todayRun=0,manualRequest='',manualPicker=null,manualCoordinates=null,manualRisk=null;
   function renderTodayInspections(drafts){
     if(S.step!==6)return;
     const openList=$('today-inspections'),completed=$('today-completed-list');
@@ -87,7 +110,7 @@
       const card=el('article',undefined,finished?completed:null,'card today-place today-inspection');
       if(!finished)(draft?localCards:pending).push(card);
       const heading=el('div',undefined,card,'today-inspection-heading');
-      el('h3','Площадь '+place.fragment,heading);
+      el('h3',placeLabel(place.fragment),heading);
       const badge=el('span',label,heading,'tag today-inspection-badge');badge.dataset.status=key;
       el('p',objective,card);
       el('p',`${place.latitude.toFixed(5)}, ${place.longitude.toFixed(5)} · ${actor}`,card,'muted');
@@ -139,11 +162,52 @@
       if(run===todayRun)status.textContent='Список мест недоступен. Ручное назначение доступно.';
     }
   }
+  function manualArea(fid){
+    return S.data.items.find(item=>item.id===fid)||S.data.farm_fields?.find(item=>item.id===fid);
+  }
+  function placeLabel(fid){
+    const field=S.data.farm_fields?.find(item=>item.id===fid);
+    return field?'Поле № '+field.field:'Обводка '+fid;
+  }
+  function renderArchivedInspections(){
+    const history=$('archived-inspections');
+    const visits=inspectionsOnly?(S.data.archived_inspections||[]).filter(visit=>!fieldFilter||visit.fid===fieldFilter):[];
+    history.hidden=!visits.length;
+    if(!visits.length)return;
+    if(fieldFilter)history.open=true;
+    $('archived-inspections-label').textContent='Осмотры из АгроМон · 2024 · '+visits.length;
+    const list=$('archived-inspections-list');
+    for(const visit of [...visits].reverse()){
+      const card=el('article',undefined,list,'card today-place');
+      el('h3','Поле № '+visit.field+' · '+num(visit.area_ha,2)+' га',card);
+      el('p',date(visit.observed_on)+' · '+visit.time.slice(0,5)+' · '+visit.crop,card,'muted');
+      if(visit.phase)el('p','Фаза при осмотре · '+visit.phase,card,'muted');
+      if(visit.notes)el('p',visit.notes,card);
+      if(visit.problems||visit.recommendation){
+        const details=el('details',undefined,card);
+        el('summary','Запись агронома',details);
+        if(visit.problems)el('p',visit.problems,details,'archived-inspection-text');
+        if(visit.recommendation)el('p',visit.recommendation,details,'archived-inspection-text');
+      }
+    }
+  }
+  function renderArchiveLinks(){
+    const fields=[...(S.data.field_context_index||[])].sort((a,b)=>Number(a.field_number)-Number(b.field_number));
+    $('today-field-archive').hidden=inspectionsOnly||!fields.length||offlineCached||!navigator.onLine;
+    $('today-field-links').replaceChildren();
+    if($('today-field-archive').hidden)return;
+    for(const field of fields){
+      const link=el('a',undefined,$('today-field-links'));
+      link.href='#map?'+new URLSearchParams({area:field.fid,card:'season'});
+      el('strong','Поле № '+field.field_number,link);
+      el('span',field.crop+' · '+field.season,link);
+    }
+  }
   function manualPoint(){
-    const reference=S.data.items.find(item=>item.id===$('manual-task-area').value).reference;
+    const reference=manualArea($('manual-task-area').value).reference;
     const point=manualCoordinates||reference;
     manualPicker?.showPoint(point.latitude,point.longitude);
-    $('manual-task-reference').hidden=!manualCoordinates;
+    $('manual-task-reference').hidden=!manualCoordinates||!!manualRisk;
     $('manual-task-point').textContent=`${manualCoordinates?'Выбранная точка':'Опорная точка'}: ${point.latitude.toFixed(5)}, ${point.longitude.toFixed(5)}`;
   }
   function setManualPoint(place){
@@ -151,22 +215,27 @@
     $('manual-task-status').textContent='';
     manualPoint();
   }
-  function openManualTask(fid=S.fid,place=null,objective='',planned=localDay(new Date())){
-    if(!S.data||S.busy)return;
+  function openManualTask(fid=S.fid,place=null,objective='',planned=localDay(new Date()),riskSelection=null){
+    if(!S.data||S.busy||!manualArea(fid))return;
     $('manual-task-form').reset();manualRequest=uid();
+    manualRisk=riskSelection;
     $('manual-task-area').value=fid;
+    $('manual-task-area').disabled=!!manualRisk;
+    $('manual-map-help').textContent=manualRisk?'Точка привязана к сигналу измерительного узла.':
+      'Нажмите внутри выделенной обводки, чтобы выбрать точку осмотра.';
     $('manual-task-objective').value=objective;$('manual-task-date').value=planned;
     $('manual-task-dialog').showModal();
     manualPicker??=window.ScoutingMap.pointPicker({container:$('manual-task-map'),bundle:S.public,
-      onPick:({lat,lng})=>setManualPoint({latitude:lat,longitude:lng}),
+      onPick:({lat,lng})=>{if(!manualRisk)setManualPoint({latitude:lat,longitude:lng});},
       onOutside:()=>$('manual-task-status').textContent='Выберите точку внутри выделенной обводки.'});
-    manualPicker.showArea(fid);
+    manualPicker.showArea(fid,manualArea(fid).boundary);
     setManualPoint(place);
   }
   $('open-manual-task').addEventListener('click',()=>openManualTask(fieldFilter||S.fid));
   $('open-area-manual-task').addEventListener('click',()=>openManualTask());
   $('manual-task-area').addEventListener('change',()=>{
-    manualPicker.showArea($('manual-task-area').value);
+    const fid=$('manual-task-area').value;
+    manualPicker.showArea(fid,manualArea(fid).boundary);
     setManualPoint(null);
   });
   $('manual-task-reference').addEventListener('click',()=>setManualPoint(null));
@@ -177,7 +246,8 @@
     const status=$('manual-task-status'),button=$('save-manual-task');
     const raw={request_id:manualRequest,source:'manual',fragment:$('manual-task-area').value,
       coordinates:manualCoordinates?[manualCoordinates.longitude,manualCoordinates.latitude]:null,actor:$('manual-task-actor').value,
-      planned_date:$('manual-task-date').value,objective:$('manual-task-objective').value};
+      planned_date:$('manual-task-date').value,objective:$('manual-task-objective').value,
+      ...(manualRisk?{microzone:manualRisk}:{})};
     S.busy=true;button.disabled=true;status.textContent='Сохраняем задачу…';
     try{
       const task=await api('/api/scouting/tasks',raw);
@@ -185,6 +255,7 @@
       await saveOfflineWorkspace(S.data);
       $('manual-task-dialog').close();S.busy=false;
       openSavedTask(task);
+      if(inspectionsOnly&&window.parent!==window)window.parent.postMessage('scouting-journal-updated',location.origin);
       message('Осмотр назначен. Здесь можно записать результат или добавить задачу в план выезда.');
     }catch(error){status.textContent=error.message;}
     finally{S.busy=false;button.disabled=false;context();}
@@ -218,20 +289,31 @@
     document.body.dataset.stage=String(step);
     for(const n of document.querySelectorAll('[data-panel]'))n.hidden=Number(n.dataset.panel)!==step;
     for(const n of document.querySelectorAll('[data-step]')){if(Number(n.dataset.step)===step)n.setAttribute('aria-current','step');else n.removeAttribute('aria-current');}
+    window.AgroShell.active(step===6?(inspectionsOnly?'journal':'today'):step===5?'trips':step===4?'journal':'map');
     for(const button of document.querySelectorAll('.primary-nav [data-step]')){
       const active=Number(button.dataset.step)===(step===2||step===3?1:step);
       button.classList.toggle('is-active',active);
       if(active)button.setAttribute('aria-current','page');else button.removeAttribute('aria-current');
     }
     if(step===1){
+      if(!S.data.items.some(area=>area.id===S.fid)){
+        const field=manualArea(S.fid);
+        if(field?.boundary){
+          mapField=field;S.explorer?.setLayer('fields');
+          requestAnimationFrame(()=>{if(S.step===1&&farmMap()&&mapField===field)focusMap();});
+        }
+        S.fid=lastMapArea;S.task=null;S.detail=null;S.locationConfirmed=false;S.relative=null;
+      }
       renderAreaList();highlightMap();
-      if(['ndvi','ndmi'].includes($('map-layer').value))S.explorer?.setLayer(S.metric);
-      if(!S.comparison&&!S.commonBusy)loadCommon();
-      else if(S.comparison&&!S.detail&&!S.commonBusy)loadDetail();
+      if(!farmMap()){
+        const layer=$('map-layer').value;
+        if(['ndvi','ndmi'].includes(layer)&&layer!==S.metric)S.explorer?.setLayer(S.metric);
+        ensureArchive();
+      }
     }
     if(step===4)renderHistory();if(step===5)S.planner?.render();
     if(step===6){
-      if(inspectionsOnly)$('today-display-date').textContent=fieldFilter?'Площадь '+fieldFilter:'Задачи и журнал хозяйства';
+      if(inspectionsOnly)$('today-display-date').textContent=fieldFilter?placeLabel(fieldFilter):'Задачи и журнал хозяйства';
       else{loadToday();if(navigator.onLine)S.today.render();}
     }
     renderFieldDrafts();
@@ -258,19 +340,43 @@
     $('area-journal-count').textContent=`${S.data.tasks.filter(t=>t.payload.place.fragment===S.fid).length} / ${S.data.visits.filter(t=>t.payload.place.fragment===S.fid).length}`;
   }
   function renderAreaList(){
-    $('area-list').replaceChildren();const search=$('area-search').value.toUpperCase().trim(),rows=S.comparison?.rows||[],lookup=new Map(rows.map(r=>[r.id,r]));
-    const items=S.data.items.filter(v=>v.id.includes(search)).slice(),order=$('area-sort').value;
+    const list=$('area-list');
+    list.replaceChildren();
+    const search=$('area-search').value.toUpperCase().trim();
+    const number=/^(?:ПОЛЕ\s*)?№?\s*(\d+)$/.exec(search)?.[1];
+    if(farmMap()){
+      const fields=S.data.farm_fields.filter(field=>!search||(number?field.field===number:field.id.includes(search)));
+      for(const field of fields){
+        const button=el('button',undefined,list,'area-row');
+        button.type='button';button.dataset.fid=field.id;
+        button.setAttribute('aria-pressed',String(field.id===mapField?.id));
+        el('b','Поле № '+field.field,button);
+        el('small',num(field.area_ha,1)+' га',button);
+        button.addEventListener('click',()=>selectFarmField(field.id));
+      }
+      if(!fields.length)el('p','Участок не найден. Введите номер поля.',list,'search-empty');
+      return;
+    }
+    const rows=S.comparison?.rows||[],lookup=new Map(rows.map(r=>[r.id,r]));
+    const fields=new Map((S.data.field_context_index||[]).map(field=>[field.fid,field]));
+    const items=S.data.items.filter(item=>{
+      const field=fields.get(item.id);
+      return number?field?.field_number.toString()===number:item.id.includes(search)||field?.crop?.toUpperCase().includes(search);
+    }),order=$('area-sort').value;
     if(order==='change')items.sort((a,b)=>(lookup.get(a.id)?.[S.metric]?.base??Infinity)-(lookup.get(b.id)?.[S.metric]?.base??Infinity)||a.id.localeCompare(b.id));
     if(order==='quality')items.sort((a,b)=>(lookup.get(b.id)?.coverage??-1)-(lookup.get(a.id)?.coverage??-1)||a.id.localeCompare(b.id));
     for(const item of items){
       const button=el('button',undefined,$('area-list'),'area-row');button.type='button';button.dataset.fid=item.id;button.setAttribute('aria-pressed',String(item.id===S.fid));
       const snapshot=lookup.get(item.id),value=snapshot?.[S.metric]?.base;
-      const span=el('span',undefined,button);el('i',undefined,span,'area-dot'+(snapshot?.status!=='ready'?' empty':''));el('b',item.id,span);
+      const span=el('span',undefined,button);el('i',undefined,span,'area-dot'+(snapshot?.status!=='ready'?' empty':''));
+      const field=fields.get(item.id),name=el('span',undefined,span,'area-row-name');
+      el('b','Обводка '+item.id,name);
+      if(field)el('small','Связанный журнал · поле № '+field.field_number,name);
       const hint=el('small',S.commonBusy?'…':typeof value==='number'?'Δ '+signed(value):'Нет сравнения',button);
       const pair=S.comparison?.pair;if(pair)hint.title=`${date(pair.before.at)} → ${date(pair.after.at)} · ${snapshot?.reason||S.metric.toUpperCase()}${snapshot?.coverage!=null?' · '+Math.round(snapshot.coverage*100)+'%':''}`;
       button.addEventListener('click',()=>{if(!S.commonBusy)selectArea(item.id,true);});
     }
-    if(!$('area-list').children.length)el('p','Не нашли площадь. Попробуйте код R01–R27.',$('area-list'),'search-empty');
+    if(!$('area-list').children.length)el('p','Ничего не найдено. Укажите номер архивного поля или код обводки R01–R27.',$('area-list'),'search-empty');
     const active=$('area-list').querySelector('[aria-pressed="true"]');
     if(active){const list=$('area-list'),r=active.getBoundingClientRect(),b=list.getBoundingClientRect();list.scrollTop+=r.top-b.top-list.clientHeight/2+r.height/2;}
   }
@@ -301,6 +407,11 @@
     }catch(error){if(run!==commonRun)return;S.comparison=null;renderAreaList();if(S.step===2||S.step===3)go(1,false);message(error.message,true);$('common-quality').textContent='Сравнение недоступно';$('selected-dates').textContent='Нет сравнения';}
     finally{if(run===commonRun){S.commonBusy=false;$('apply-common').disabled=false;context();requestReview();}}
   }
+  function ensureArchive(){
+    if(S.commonBusy)return;
+    if(!S.comparison)loadCommon();
+    else if(!S.detail)loadDetail();
+  }
   $('apply-common').addEventListener('click',()=>loadCommon($('common-before').value,$('common-after').value));
   function expandInspector(){document.querySelector('.selection-card').classList.remove('mobile-collapsed');document.body.classList.add('inspector-open');$('toggle-details').setAttribute('aria-expanded','true');$('toggle-details').textContent='Свернуть ↓';}
   function showAside(name){
@@ -310,7 +421,7 @@
   }
   for(const n of document.querySelectorAll('[data-aside]'))n.addEventListener('click',()=>{showAside(n.dataset.aside);if(n.dataset.aside==='sensors')S.explorer?.setLayer('sensors');if(n.dataset.aside==='change')S.explorer?.setLayer(S.metric);});
   $('toggle-details').addEventListener('click',()=>{const closed=$('toggle-details').closest('.selection-card').classList.toggle('mobile-collapsed');document.body.classList.toggle('inspector-open',!closed);$('toggle-details').setAttribute('aria-expanded',String(!closed));$('toggle-details').textContent=closed?'О площади ↑':'Свернуть ↓';});
-  $('toggle-area-list').addEventListener('click',()=>{const open=document.body.classList.toggle('map-list-open');$('toggle-area-list').setAttribute('aria-expanded',String(open));if(open){$('date-picker').open=false;collapseInspector();}});
+  $('toggle-area-list').addEventListener('click',()=>{const open=document.body.classList.toggle('map-list-open');$('toggle-area-list').setAttribute('aria-expanded',String(open));if(open){$('date-picker').open=false;collapseInspector();$('area-search').focus();}});
   document.addEventListener('keydown',e=>{if(e.key==='Escape'){document.body.classList.remove('map-list-open');$('toggle-area-list').setAttribute('aria-expanded','false');}});
   async function selectCandidate(site){
     if(!S.detail?.pair||S.busy)return;
@@ -349,22 +460,64 @@
     }
   }
   function renderMap(){
-    S.explorer=window.ScoutingMap.create({bundle:S.public,onSelect:id=>{if(!S.busy&&!S.commonBusy)selectArea(id,true);},onSite:selectCandidate,onLayer:layer=>{
+    const fields=S.data.farm_fields||[];
+    const option=$('map-layer').querySelector('[value="fields"]');
+    option.hidden=option.disabled=!fields.length;
+    S.explorer=window.ScoutingMap.create({bundle:S.public,farmFields:fields,
+      onSelect:id=>{if(!S.busy&&!S.commonBusy)selectArea(id,true);},onField:selectFarmField,onSite:selectCandidate,onLayer:layer=>{
+      const farm=layer==='fields';
+      document.body.classList.toggle('farm-boundaries',farm);
+      $('archive-selection').hidden=farm;
+      $('map-list-label').textContent=farm?'Участки АгроМон':'Архивные обводки';
+      $('map-list-count').textContent=$('area-count').textContent=String(farm?fields.length:S.data.items.length);
+      $('map-list-source').textContent=farm?'Границы из карты АгроМон за 2025 год. Привязка приблизительная.':'Обводки со скриншота · R01–R27. Границы уточняются.';
+      $('area-search').placeholder=farm?'Номер поля':'Номер поля или код R10';
+      $('reset-map').textContent=farm?'Все участки':'Все обводки';
       if(['terrain','clay','ph'].includes(layer)){showAside('context');expandInspector();}
       if(layer==='sensors'){showAside('sensors');expandInspector();}
-      if(['ndvi','ndmi'].includes(layer)){showAside('change');S.metric=layer;if(S.detail?.pair)renderChange();renderAreaList();}
+      if(['ndvi','ndmi'].includes(layer)){showAside('change');S.metric=layer;if(S.detail?.pair)renderChange();}
+      if(farm)collapseInspector();
+      renderFarmField();
+      renderAreaList();
+      context();
     }});
   }
-  function highlightMap(){S.explorer?.select(S.fid,$('period').value);}
+  function renderFarmField(){
+    $('farm-selection').hidden=!farmMap()||!mapField;
+    S.explorer?.selectField(mapField?.id);
+    if(!mapField)return;
+    $('farm-selection-title').textContent='Поле № '+mapField.field;
+    $('farm-selection-area').textContent=num(mapField.area_ha,1)+' га по учёту';
+    const query=new URLSearchParams({field:mapField.id});
+    $('farm-field-journal').href='/scouting/inspections?'+query;
+    $('farm-field-sensors').href='/workstation/#sensors?'+query;
+  }
+  function selectFarmField(fid){
+    mapField=S.data.farm_fields?.find(field=>field.id===fid)||null;
+    document.body.classList.remove('map-list-open');
+    $('toggle-area-list').setAttribute('aria-expanded','false');
+    renderFarmField();renderAreaList();context();
+    if(mapField)focusMap();
+    else S.explorer.fitAll();
+    writeRoute(true);
+  }
+  $('farm-field-assign').addEventListener('click',()=>{if(mapField)openManualTask(mapField.id);});
+  $('map-layer').addEventListener('change',event=>{
+    $('area-search').value='';
+    S.explorer.setLayer(event.target.value);
+    if(!farmMap())ensureArchive();
+    writeRoute(true);
+  });
+  function highlightMap(){if(S.data.items.some(item=>item.id===S.fid)){lastMapArea=S.fid;S.explorer?.select(S.fid,$('period').value);}}
   function collapseInspector(){if(true){document.querySelector('.selection-card').classList.add('mobile-collapsed');document.body.classList.remove('inspector-open');$('toggle-details').setAttribute('aria-expanded','false');$('toggle-details').textContent='О площади ↑';}}
-  function focusMap(){collapseInspector();S.explorer?.focus(S.fid);}
+  function focusMap(){collapseInspector();S.explorer?.focus(farmMap()?mapField?.id:S.fid);}
   $('focus-map').addEventListener('click',focusMap);
   $('zoom-in').addEventListener('click',()=>S.explorer?.zoom(1));
   $('zoom-out').addEventListener('click',()=>S.explorer?.zoom(-1));
-  $('reset-map').addEventListener('click',()=>{collapseInspector();S.explorer?.fitAll();});
+  $('reset-map').addEventListener('click',()=>{if(farmMap())selectFarmField(null);else{collapseInspector();S.explorer?.fitAll();}});
   window.addEventListener('resize',()=>{if(S.step===1&&S.data){renderAreaList();S.explorer?.resize();}});
   window.addEventListener('scouting-design-change',()=>{if(S.step===1&&S.data)requestAnimationFrame(()=>S.explorer?.showAll());});
-  function selectArea(fid,focus=false){document.body.classList.remove('map-list-open');$('toggle-area-list').setAttribute('aria-expanded','false');++routeRun;saveDraft();S.fid=fid;S.relative=null;S.selectedLocation=null;S.task=null;S.series=null;draftKey='';highlightMap();renderAreaList();journalCounts();context();if(focus)focusMap();writeRoute(true);loadDetail();}
+  function selectArea(fid,focus=false){document.body.classList.remove('map-list-open');$('toggle-area-list').setAttribute('aria-expanded','false');++routeRun;saveDraft();S.fid=fid;S.relative=null;S.selectedLocation=null;S.task=null;S.series=null;S.detail=null;draftKey='';if(farmMap())S.explorer.setLayer(S.metric);highlightMap();renderAreaList();journalCounts();context();if(focus)focusMap();writeRoute(true);ensureArchive();}
   $('area-search').addEventListener('input',renderAreaList);
   $('period').addEventListener('change',()=>{saveDraft();loadCommon();});
   $('period-mobile').addEventListener('change',()=>{$('period').value=$('period-mobile').value;saveDraft();loadCommon();});
@@ -473,34 +626,78 @@
   for(const side of ['before','after'])$(side+'-image').addEventListener('click',e=>{const rect=e.currentTarget.getBoundingClientRect();chooseLocation([(e.clientX-rect.left)/rect.width,(e.clientY-rect.top)/rect.height]);});
   $('reset-location').addEventListener('click',()=>{++locationRun;S.locationPending=false;S.locationConfirmed=false;$('prepare-task').disabled=true;S.relative=null;S.selectedLocation=null;S.placeComparison=S.detail.default_place_comparison;renderLocation();context();writeRoute(true);});
   const operationLabels={tillage:'Обработка почвы',fertilization:'Внесение удобрений',sowing:'Сев',crop_protection:'Защита растений',harvest:'Уборка'};
-  const fieldTimelines=new Map();
+  const fieldTimelines=new Map(),fieldViews=new Map(),contextRequests=new Map();
+  let mapFieldData=null,modalRun=0;
+  function fetchFieldContext(fid){
+    if(mapFieldData?.field.map_match.fid===fid)return Promise.resolve(mapFieldData);
+    if(!contextRequests.has(fid)){
+      const request=api('/api/scouting/field-context?'+new URLSearchParams({fid})).finally(()=>contextRequests.delete(fid));
+      contextRequests.set(fid,request);
+    }
+    return contextRequests.get(fid);
+  }
+  function attachFieldContext(parent,result){
+    const fid=result.field.map_match.fid,timeline=fieldTimelines.get(fid)??{eventKey:null,days:14};
+    fieldTimelines.set(fid,timeline);
+    const update=change=>{
+      Object.assign(timeline,change);
+      for(const view of fieldViews.values())if(view.fid===fid)view.draw();
+    };
+    fieldViews.set(parent,{fid,draw:renderFieldContext(parent,result,timeline,update)});
+  }
+  async function openFieldDialog(fid){
+    const run=++modalRun,dialog=$('field-context-dialog'),body=$('field-context-body');
+    fieldViews.delete(body);body.replaceChildren();dialog.dataset.fid=fid;dialog.scrollTop=0;
+    $('field-context-title').textContent='Архив полевых работ';
+    const status=el('p','Открываем карточку поля…',body,'muted');status.setAttribute('role','status');
+    if(!dialog.open)dialog.showModal();
+    try{
+      const result=await fetchFieldContext(fid);
+      if(run!==modalRun||!dialog.open)return;
+      if(result.status!=='ready'){status.textContent='Для этой обводки нет доступной привязки к журналу работ.';return;}
+      $('field-context-title').textContent='Поле № '+result.field.source_field_number+' · сезон 2025';
+      attachFieldContext(body,result);
+    }catch{
+      if(run===modalRun&&dialog.open)status.textContent='Не удалось загрузить журнал работ. Проверьте подключение и откройте карточку ещё раз.';
+    }
+  }
   async function loadFieldContext(run,fid){
     const button=$('open-field-context'),inline=$('field-context-inline');
-    button.hidden=true;inline.hidden=true;inline.replaceChildren();
+    if(mapFieldData?.field.map_match.fid!==fid)mapFieldData=null;
+    fieldViews.delete(inline);button.hidden=true;inline.hidden=true;inline.replaceChildren();
+    const field=S.data.field_context_index?.find(item=>item.fid===fid),label=$('mapped-field-label');
+    label.hidden=!field;label.textContent=field?'Журнал поля № '+field.field_number+' · '+field.crop+' · '+field.season:'';
     try{
-      const result=await api('/api/scouting/field-context?'+new URLSearchParams({fid}));
+      const result=await fetchFieldContext(fid);
       if(run!==detailRun||result.status!=='ready')return;
-      const timeline=fieldTimelines.get(fid)??{eventKey:null,days:14};
-      fieldTimelines.set(fid,timeline);
-      const views=[];
-      const update=change=>{Object.assign(timeline,change);views.forEach(draw=>draw());};
-      views.push(renderFieldContext(inline,result,timeline,update));
-      views.push(renderFieldContext($('field-context-body'),result,timeline,update));
+      mapFieldData=result;
+      attachFieldContext(inline,result);
       inline.hidden=false;button.hidden=false;
-      button.textContent=`Поле № ${result.field.source_field_number} · работы и уборка`;
+      button.textContent=`Работы и снимки · поле № ${result.field.source_field_number}`;
     }catch{
       if(run!==detailRun)return;
       el('p','История полевых работ недоступна.',inline,'muted');
       inline.hidden=false;
     }
   }
-  $('open-field-context').addEventListener('click',()=>$('field-context-dialog').showModal());
+  $('open-field-context').addEventListener('click',()=>{openFieldDialog(S.fid);writeRoute(true);});
+  $('field-context-dialog').addEventListener('close',()=>{
+    if($('field-context-dialog').open)return;
+    ++modalRun;fieldViews.delete($('field-context-body'));
+    const [name,query]=location.hash.slice(1).split('?'),params=new URLSearchParams(query);
+    if(name==='map'&&params.has('card')&&params.get('area')===$('field-context-dialog').dataset.fid){
+      params.delete('card');history.replaceState(history.state,'','#map?'+params);
+    }
+  });
   function renderFieldContext(parent,data,timeline,update){
     const {field}=data,match=field.map_match;
     parent.replaceChildren();
-    el('h3',`Поле № ${field.source_field_number} · сезон 2025`,parent);
-    el('p',`${field.crop_2025} · ${num(field.reported_area_ha,2)} га · предшественник: ${field.predecessor_2025||'нет данных'}`,parent);
-    el('p',`Сев ${date(field.reported_sowing_date_2025)} · уборка ${date(field.reported_harvest_date_2025)} · урожайность ${num(field.reported_yield_2025_centners_per_ha,1)} ц/га`,parent);
+    if(parent.id==='field-context-inline')el('h3',`Поле № ${field.source_field_number} · сезон 2025`,parent);
+    el('p',`${field.crop_2025||'Культура не указана'} · ${num(field.reported_area_ha,2)} га · предшественник ${field.predecessor_2025||'не указан'}`,parent,'field-crop');
+    const facts=el('dl',undefined,parent,'field-season-facts');
+    for(const [name,value] of [['Сев',date(field.reported_sowing_date_2025)],['Уборка',date(field.reported_harvest_date_2025)],['Урожайность',field.reported_yield_2025_centners_per_ha==null?'—':num(field.reported_yield_2025_centners_per_ha,1)+' ц/га']]){
+      const fact=el('div',undefined,facts);el('dt',name,fact);el('dd',value,fact);
+    }
     el('p',match.use_scouting_fid_as_field_context
       ?`По карте АгроМон поле примерно соответствует ${match.fid}. Граница требует подтверждения.`
       :`Поле занимает северную часть ${match.fid}. Спутниковые индексы рассчитаны по отдельному приближённому контуру поля № ${field.source_field_number}.`,parent,'muted');
@@ -647,14 +844,15 @@
     parent.replaceChildren();if(!period){el('p','Нет периода для отображения',parent,'muted');return;}
     const rainShown=rain.some(row=>Number.isFinite(row.precipitation_mm));
     const label=operations.length?'Наблюдаемые NDVI и NDMI. Крестики — пропуски. Вертикальные линии отмечают полевые работы.':'Наблюдаемые NDVI и NDMI по датам. Крестики — пропуски; вертикальные отметки — реальные посещения.';
-    const svg=svgEl('svg',{viewBox:'0 0 850 215',role:'img','aria-label':label+(rainShown?' Столбцы — суточные осадки по хозяйству в миллиметрах, шкала справа.':''),class:'chart-svg'},parent);
-    const start=Date.parse(period.start),end=Date.parse(period.end),right=rainShown?799:821;
+    const width=Math.min(850,Math.max(270,Math.round(parent.clientWidth||window.innerWidth-44)));
+    const svg=svgEl('svg',{viewBox:`0 0 ${width} 215`,role:'img','aria-label':label+(rainShown?' Столбцы — суточные осадки по хозяйству в миллиметрах, шкала справа.':''),class:'chart-svg'},parent);
+    const start=Date.parse(period.start),end=Date.parse(period.end),right=width-(rainShown?42:20);
     const x=t=>46+(right-46)*(Date.parse(t)-start)/(end-start),y=v=>167-(v+1)*68;
     for(const v of [-1,0,1]){svgEl('line',{x1:46,y1:y(v),x2:right,y2:y(v),stroke:'#e3e8dc'},svg);svgEl('text',{x:31,y:y(v)+4,'text-anchor':'end','font-size':10,fill:'#7e8977'},svg,String(v));}
     if(rainShown)drawRainfall(svg,rain,x,right);
     for(const at of selected)svgEl('line',{x1:x(at),x2:x(at),y1:20,y2:183,stroke:'#a0b18c','stroke-dasharray':'3 5'},svg);
     const versioned=rows.filter(r=>r.baseline);
-    for(let i=1;i<versioned.length;i++)if(versioned[i].baseline!==versioned[i-1].baseline){const xx=x(versioned[i].at);svgEl('line',{x1:xx,x2:xx,y1:20,y2:175,stroke:'#bc9f73','stroke-dasharray':'2 5'},svg);svgEl('text',{x:Math.min(xx+4,745),y:14,'font-size':9,fill:'#9b825c'},svg,`PB ${versioned[i].baseline}`);}
+    for(let i=1;i<versioned.length;i++)if(versioned[i].baseline!==versioned[i-1].baseline){const xx=x(versioned[i].at);svgEl('line',{x1:xx,x2:xx,y1:20,y2:175,stroke:'#bc9f73','stroke-dasharray':'2 5'},svg);svgEl('text',{x:Math.min(xx+4,right-60),y:14,'font-size':10,fill:'#9b825c'},svg,`PB ${versioned[i].baseline}`);}
     for(const v of visits){const at=v.payload.observed_at_utc;if(Date.parse(at)<start||Date.parse(at)>end)continue;const n=svgEl('line',{x1:x(at),x2:x(at),y1:13,y2:183,stroke:'#b47c4a','stroke-width':2},svg);svgEl('title',{},n,`Посещение: ${datetime(at)} · ${v.payload.actor}`);}
     const operationDays=new Map();
     for(const operation of operations){
@@ -720,8 +918,20 @@
   for(const button of document.querySelectorAll('[data-question]'))button.addEventListener('click',()=>{const input=$('task-objective'),text=questionStarters[button.dataset.question];if(!input.value.includes(text))input.value+=(input.value.trim()?'\n\n':'')+text;taskReadiness();input.focus();saveDraft();});
   for(const id of ['task-actor','task-objective','task-date'])$(id).addEventListener('input',()=>{taskReadiness();saveDraft();});
   $('open-demo').addEventListener('click',()=>{$('demo-dialog').showModal();});
+  $('footer-capabilities').addEventListener('click',()=>$('open-capabilities').click());
   $('close-demo').addEventListener('click',()=>{$('demo-dialog').close();});
-  $('start-demo').addEventListener('click',async()=>{if(S.busy||S.commonBusy||!S.data)return;const button=$('start-demo');button.disabled=true;saveDraft();++routeRun;S.fid='R11';$('period').value='recent2026';S.relative=null;S.selectedLocation=null;S.task=null;draftKey='';$('demo-dialog').close();try{await loadCommon('S2C_T37TDK_20260921T082016_L2A','S2C_T37TDK_20261014T083251_L2A');renderAreaList();journalCounts();if(S.detail?.pair)go(2);}finally{button.disabled=false;}});
+  $('start-demo').addEventListener('click',async()=>{
+    if(S.busy||S.commonBusy||!S.data)return;
+    const button=$('start-demo');
+    button.disabled=true;saveDraft();++routeRun;S.fid='R11';$('period').value='recent2026';
+    S.relative=null;S.selectedLocation=null;S.task=null;draftKey='';$('demo-dialog').close();
+    if(farmMap())S.explorer.setLayer(S.metric);
+    try{
+      await loadCommon('S2C_T37TDK_20260921T082016_L2A','S2C_T37TDK_20261014T083251_L2A');
+      renderAreaList();journalCounts();
+      if(S.detail?.pair)go(2);
+    }finally{button.disabled=false;}
+  });
   $('toggle-task-context').addEventListener('click',()=>{
     const card=$('toggle-task-context').closest('.task-context'),collapsed=card.classList.toggle('collapsed');
     $('toggle-task-context').setAttribute('aria-expanded',String(!collapsed));$('toggle-task-context').textContent=collapsed?'Показать основание ↓':'Свернуть основание ↑';
@@ -734,6 +944,11 @@
     }catch(error){$('task-status').textContent=error.message;}finally{S.busy=false;button.disabled=false;context();}
   });
   const outcomes={observed_change:'Изменения описаны в заметке',nothing_notable:'Ничего существенного',unclear:'Нужно уточнение',not_checked:'Проверить не удалось'};
+  function outcomeLabel(value,disease){
+    if(disease&&value==='observed_change')return disease+' · подтвердили';
+    if(disease&&value==='nothing_notable')return disease+' · проверили и не нашли';
+    return outcomes[value];
+  }
   function renderHistory(){
     $('history-area').textContent=S.fid;const tasks=S.data.tasks.filter(t=>t.payload.place.fragment===S.fid).slice().reverse();const target=$('task-list');target.replaceChildren();
     if(!tasks.length){el('p','Задач этой площади пока нет.',target,'muted');S.task=null;}
@@ -746,24 +961,39 @@
   $('add-task-to-plan').addEventListener('click',()=>{if(!S.task||S.busy)return;const added=S.planner.addTask(S.task.id);go(5);if(!added)message('Место не добавлено: в плане уже три места или это место выбрано через другую задачу. Проверьте список.',true);});
   async function renderPlace(){
     const task=S.task,place=task.payload.place,p=task.payload.evidence,run=++historyRun;
+    const issue=task.payload.field20_morning_issue;
     const visits=S.data.visits.filter(v=>v.payload.place.id===place.id).sort((a,b)=>Date.parse(b.payload.observed_at_utc)-Date.parse(a.payload.observed_at_utc)||Date.parse(b.recorded_at_utc)-Date.parse(a.recorded_at_utc));
-    $('place-title').textContent=`${place.fragment} · выбранное место`;$('place-coordinates').textContent=`${place.latitude.toFixed(5)}, ${place.longitude.toFixed(5)} · окно 60 м, точка по карте, не GPS`;
+    const source=issue?issue.zone_name:(p?'спутниковое окно 60 м':'точка ручного назначения на карте');
+    $('place-title').textContent=`${placeLabel(place.fragment)} · выбранное место`;$('place-coordinates').textContent=`${place.latitude.toFixed(5)}, ${place.longitude.toFixed(5)} · ${source}`;
     $('visit-count').textContent=visits.length?`Посещений: ${visits.length}`:'Осмотр ещё не записан';$('saved-objective').textContent=task.payload.objective;
     const ev=$('saved-evidence');ev.replaceChildren();
     if(p){el('p',`${date(p.before.at)} → ${date(p.after.at)} · ${task.payload.metric.toUpperCase()} ${signed(p.metrics[task.payload.metric].base)} · общее покрытие ${Math.round(p.coverage*100)}%`,ev);el('p',`Задача сохранена ${datetime(task.recorded_at_utc)}. Архивная версия ${p.version.slice(0,12)}. Это исходное основание задачи, не актуальная оценка поля.`,ev);}
-    else el('p',`Назначено вручную ${datetime(task.recorded_at_utc)}. Спутниковая пара к задаче не приложена.`,ev);
+    else if(issue){
+      const kind=issue.inspection_kind==='signal'?'Осмотр по сигналу узла':'Самостоятельный осмотр';
+      el('p',`${kind} · карточка за ${date(issue.signal_date+'T12:00:00+03:00')}`,ev);
+      for(const reason of issue.point.reasons||[])el('p',reason,ev);
+      for(const gap of new Set([...(issue.point.missing||[]),...issue.card.missing]))el('p',gap,ev);
+    }else el('p',`Назначено вручную ${datetime(task.recorded_at_utc)}. Спутниковая пара к задаче не приложена.`,ev);
     if(task.payload.place_evidence){const m=task.payload.place_evidence;el('p',`Отдельно в выбранном окне: ΔNDVI ${signed(m.ndvi)}, ΔNDMI ${signed(m.ndmi)} · общие ячейки ${m.paired_cells}/${m.total_cells}.`,ev);}
     const timeline=$('visit-timeline');timeline.replaceChildren();
     if(!visits.length){const n=el('article',undefined,timeline,'card empty-state');el('span','↗',n,'empty-symbol');el('h3','Посещение ещё не записано',n);el('p','После реального выезда добавьте наблюдения и фото. Тогда здесь появится история и сравнение повторных посещений.',n);}
     visits.forEach((v,index)=>{
       const outer=el('article',undefined,timeline,'timeline-entry'),card=el('div',undefined,outer,'card visit-card'),value=v.payload;
-      const heading=el('div',undefined,card,'visit-heading');el('strong',datetime(value.observed_at_utc),heading);el('span',outcomes[value.outcome],heading,'tag');el('p',`Автор: ${value.actor} · введено ${datetime(v.recorded_at_utc)}${value.retrospective_entry?' · запись о прошлом посещении':''}`,card,'muted');el('p',value.notes,card,'notes');
+      const linked=linkedVisit?.id===v.id&&linkedVisit.taskId===task.id;
+      if(linked)outer.id='selected-journal-visit';
+      const heading=el('div',undefined,card,'visit-heading');el('strong',datetime(value.observed_at_utc),heading);el('span',outcomeLabel(value.outcome,value.microzone_disease),heading,'tag');el('p',`Автор: ${value.actor} · введено ${datetime(v.recorded_at_utc)}${value.retrospective_entry?' · запись о прошлом посещении':''}`,card,'muted');el('p',value.notes,card,'notes');
       if(value.follow_up)el('p','Следующий шаг: '+value.follow_up,card,'follow-up');
-      if(value.photos.length){const photos=el('div',undefined,card,'visit-photos');for(const photo of value.photos){const link=el('a',undefined,photos);link.href=`/api/scouting/visits/${v.id}/photos/${photo.id}`;link.target='_blank';link.rel='noopener';const img=el('img',undefined,link);img.src=link.href;img.alt=photo.original_name;img.loading='lazy';}}
+      if(value.photos.length){const photos=el('div',undefined,card,'visit-photos');for(const photo of value.photos){const link=el('a',undefined,photos);link.href=`/api/scouting/visits/${v.id}/photos/${photo.id}`;link.target='_blank';link.rel='noopener';const img=el('img',undefined,link);img.src=link.href;img.alt=photo.original_name;img.loading=linked?'eager':'lazy';}}
       const prev=visits[index+1];
       if(prev){const n=el('p',undefined,card,'visit-diff');const older=prev.payload;const changed=[];if(value.outcome!==older.outcome)changed.push(`результат: «${outcomes[older.outcome]}» → «${outcomes[value.outcome]}»`);if(value.notes!==older.notes)changed.push('текст наблюдений изменился');else changed.push('текст наблюдений совпадает');const previousIds=new Set(older.photos.map(p=>p.id)),newCount=value.photos.filter(p=>!previousIds.has(p.id)).length;changed.push(`новых файлов относительно прошлого посещения: ${newCount}`);n.textContent=`По сравнению с ${date(older.observed_at_utc)}: ${changed.join('; ')}. Это сравнение записей, а не автоматическая оценка состояния.`;}
     });
-    $('place-chart').replaceChildren();el('p','Загружаем наблюдения выбранного окна…',$('place-chart'),'muted');S.series=null;
+    if($('selected-journal-visit'))requestAnimationFrame(()=>$('selected-journal-visit')?.scrollIntoView({block:'start'}));
+    $('place-chart').replaceChildren();$('place-chart-note').textContent='';S.series=null;
+    if(manualArea(place.fragment)?.boundary){
+      el('p','Для этого контура АгроМон нет подготовленного ряда спутниковых индексов. Осмотры и фото доступны ниже.',$('place-chart'),'muted');
+      return;
+    }
+    el('p','Загружаем наблюдения выбранного окна…',$('place-chart'),'muted');
     try{const series=await api('/api/scouting/history?'+new URLSearchParams({place_id:place.id}));if(run!==historyRun)return;S.series=series;renderPlaceChart();}catch(e){if(run!==historyRun)return;$('place-chart').replaceChildren();el('p','История индексов недоступна: '+e.message,$('place-chart'),'muted');}
   }
   function renderPlaceChart(){
@@ -844,6 +1074,7 @@
       editor.revision=draft.revision;editor.queued=queued;
       if(visitEditor===editor)$('visit-draft-note').textContent=queued?'Сохранено на устройстве. Ожидает отправки.':'Черновик сохранён на устройстве.';
       renderFieldDrafts();
+      if(inspectionsOnly&&window.parent!==window)window.parent.postMessage('scouting-journal-updated',location.origin);
       return true;
     }).catch(error=>{
       if(visitEditor===editor)$('visit-draft-note').textContent='Не удалось сохранить черновик на устройстве. '+error.message;
@@ -863,7 +1094,22 @@
       S.visitPreview=preview;
       visitEditor=preview?null:{taskId:task.id,request:draft?.request||uid(),revision:draft?.revision,queued:!!draft?.queued,files:draft?.files||[]};
       $('visit-form').reset();$('visit-status').textContent=draft?.error||'';
-      $('visit-actor').value=preview?'':task.payload.actor;
+      const issue=task?.payload.field20_morning_issue;
+      const caseInfo=task?.payload.microzone_trial;
+      const decision=$('visit-follow-up');
+      decision.required=!!issue;
+      decision.labels[0].firstChild.textContent=issue?'Решение агронома ':'Следующий шаг ';
+      decision.labels[0].querySelector('.optional').hidden=!!issue;
+      decision.placeholder=issue?'Что решили сделать после осмотра?':'Что проверить повторно и когда?';
+      const time=$('visit-time');
+      time.step=issue||caseInfo?'0.001':'60';
+      time.min=caseInfo?moscowVisitTime(Date.parse(caseInfo.planned_at)).slice(0,19):
+        issue?(issue.inspection_kind==='signal'?moscowVisitTime(Date.parse(task.recorded_at_utc)):issue.signal_date+'T00:00'):'2000-01-01T00:00';
+      for(const option of $('visit-outcome').options){
+        if(!option.value)continue;
+        option.textContent=outcomeLabel(option.value,caseInfo?.disease_name);
+      }
+      $('visit-actor').value=preview||issue?'':task.payload.actor;
       if(draft){
         for(const name of visitFields)$('visit-'+name).value=draft.fields[name]||'';
         const transfer=new DataTransfer();
@@ -873,6 +1119,7 @@
       }
       renderPhotoPreview();
       $('visit-place-label').textContent=preview?`Площадь ${S.fid} · поля формы заполняются после настоящего посещения`:`${task.payload.place.fragment} · ${task.payload.objective}`;
+      $('visit-model-note').hidden=!caseInfo;
       $('visit-dialog-title').textContent=preview?'Форма результата · просмотр':'Что вы увидели на месте?';
       $('visit-preview-note').hidden=!preview;
       setVisitLocked(preview||!!draft?.queued);
@@ -882,7 +1129,8 @@
     }finally{openingVisit=false;}
   }
   $('open-visit-form').addEventListener('click',()=>openVisit());$('preview-visit').addEventListener('click',()=>openVisit(true));$('preview-saved-visit').addEventListener('click',()=>openVisit(true));
-  $('visit-now').addEventListener('click',()=>{const now=new Date(Date.now()+3*60*60*1000).toISOString().slice(0,16);$('visit-time').value=now;rememberVisit();});
+  function moscowVisitTime(milliseconds){return new Date(milliseconds+3*60*60*1000).toISOString().slice(0,-1);}
+  $('visit-now').addEventListener('click',()=>{const now=moscowVisitTime(Date.now());$('visit-time').value=$('visit-time').step==='60'?now.slice(0,16):now;rememberVisit();});
   $('close-visit').addEventListener('click',()=>{if(!S.busy)$('visit-dialog').close();});
   $('visit-dialog').addEventListener('cancel',e=>{if(S.busy)e.preventDefault();});
   $('visit-dialog').addEventListener('close',()=>{if(!$('visit-dialog').open){visitEditor=null;clearPhotoPreview();}});
@@ -951,12 +1199,13 @@
     if(syncing||!S.data||!navigator.onLine)return;
     clearTimeout(syncRetry);
     syncing=true;
+    let changed=false;
     try{
       const queue=(await visitStorage.list()).filter(draft=>draft.queued);
       if(!queue.length&&!offlineCached&&!inspectionsOnly)return;
       if(queue.length){syncNote='Отправляем осмотры в журнал…';renderFieldDrafts();}
       const state=await api('/api/scouting/state');
-      S.data=state;offlineCached=false;
+      S.data=state;offlineCached=false;renderArchiveLinks();
       if(!queue.length){syncNote='';return;}
       let needsCorrection=false;
       for(const draft of queue){
@@ -974,6 +1223,7 @@
         }catch(error){
           if(error.status!==400&&error.status!==422)throw error;
           await visitStorage.reject(draft,error.message);
+          changed=true;
           if(visitEditor?.request===draft.request){
             visitEditor.queued=false;
             setVisitLocked(false);
@@ -983,6 +1233,7 @@
           continue;
         }
         await visitStorage.acknowledge(draft);
+        changed=true;
         if(visitEditor?.request===draft.request)$('visit-dialog').close();
       }
       syncNote=needsCorrection?'Некоторые осмотры требуют исправления. Откройте их в списке.':'Осмотры отправлены в журнал.';
@@ -995,11 +1246,12 @@
       journalCounts();
       if(S.step===4&&!$('visit-dialog').open)renderHistory();
       renderFieldDrafts();
+      if(inspectionsOnly&&window.parent!==window&&changed)window.parent.postMessage('scouting-journal-updated',location.origin);
     }
   }
   $('sync-visits').addEventListener('click',syncVisits);
   window.addEventListener('online',()=>{renderFieldDrafts();syncVisits();});
-  window.addEventListener('offline',()=>{offlineCached=true;renderFieldDrafts();});
+  window.addEventListener('offline',()=>{offlineCached=true;if(S.data){renderArchiveLinks();renderFieldDrafts();}});
   window.addEventListener('focus',syncVisits);
   $('visit-form').addEventListener('submit',async e=>{
     e.preventDefault();
@@ -1019,18 +1271,65 @@
   async function applyRoute(){
     const run=++routeRun;
     const [name,query='']=location.hash.slice(1).split('?'),params=new URLSearchParams(query),fid=params.get('area'),period=params.get('period');
-    if(!name||name==='today'){go(6,false);writeRoute(true);return;}
-    saveDraft();if(S.data.items.some(v=>v.id===fid))S.fid=fid;
+    linkedVisit=null;
+    if((name==='sensor'||name==='risk')&&fieldFilter){
+      const lat=params.get('lat'),lon=params.get('lon');
+      const latitude=Number(lat),longitude=Number(lon);
+      go(6,false);writeRoute(true);
+      if(lat&&lon&&Number.isFinite(latitude)&&Number.isFinite(longitude)&&Math.abs(latitude)<=90&&Math.abs(longitude)<=180){
+        const zone=(params.get('zone')||'').slice(0,80);
+        const date=params.get('date');
+        const zoneId=params.get('zone_id');
+        const first=params.get('from');
+        const suffix=/^\d{4}-\d{2}-\d{2}$/.test(date||'')?' Дата расчёта '+date+'.':'';
+        const objective=name==='risk'?'Осмотреть микрозону'+(zone?' «'+zone+'»':'')+' по сигналу узла.'+suffix+' Записать фактические признаки на листьях.':
+          'Проверить место для установки датчика. Оценить поверхность, доступ, связь и питание.';
+        const selection=name==='risk'&&zoneId&&suffix?{date,zone_id:zoneId}:null;
+        const today=localDay(new Date());
+        const planned=selection&&/^\d{4}-\d{2}-\d{2}$/.test(first||'')&&first>today?first:today;
+        openManualTask(fieldFilter,{latitude,longitude},objective,planned,selection);
+      }
+      return;
+    }
+    const openSeason=name==='map'&&params.get('card')==='season'&&S.data.items.some(v=>v.id===fid);
+    if(!openSeason&&$('field-context-dialog').open)$('field-context-dialog').close();
+    if(name==='map'&&S.data.farm_fields?.length&&!openSeason&&(params.get('layer')==='fields'||(!fid&&!params.has('layer')))){
+      mapField=S.data.farm_fields.find(field=>field.id===params.get('field'))||null;
+      S.explorer.setLayer('fields');
+      go(1,false);
+      requestAnimationFrame(()=>{if(run===routeRun&&mapField)focusMap();});
+      writeRoute(true);
+      return;
+    }
+    if(!name||name==='today'){
+      go(6,false);writeRoute(true);
+      const kind=params.get('import');
+      if(!inspectionsOnly&&params.get('field')==='A20-862'&&['records','sensor'].includes(kind)){
+        S.today.openField20Import(kind,params.get('date'));
+      }else if(!inspectionsOnly&&kind==='records'){
+        window.AgroShell.active('data');
+        $('open-records').click();
+      }
+      return;
+    }
+    saveDraft();
+    if(S.data.items.some(v=>v.id===fid)||(name==='history'&&manualArea(fid)))S.fid=fid;
+    if(openSeason)openFieldDialog(fid);
     if(S.data.periods.some(v=>v.id===period))$('period').value=period;
     S.metric=['ndvi','ndmi'].includes(params.get('metric'))?params.get('metric'):'ndmi';S.relative=null;S.selectedLocation=null;S.series=null;
     S.task=S.data.tasks.find(t=>t.id===params.get('task')&&t.payload.place.fragment===S.fid)||null;
+    const visit=params.get('visit');
+    if(name==='history'&&S.task&&S.data.visits.some(item=>item.id===visit&&item.payload.task_id===S.task.id)){
+      linkedVisit={id:visit,taskId:S.task.id};
+    }
     if(name==='history'&&S.task&&(!S.task.payload.evidence||offlineCached)){
       ++detailRun;++locationRun;S.detail=null;S.locationPending=false;S.locationConfirmed=false;
       go(4,false);writeRoute(true);return;
     }
     highlightMap();renderAreaList();journalCounts();context();const wantedTask=S.task;await loadCommon(params.get('before'),params.get('after'),false);if(run!==routeRun)return;S.task=wantedTask;
     const point=params.get('point');if(S.detail?.pair&&point){if(point==='reference'){S.locationConfirmed=true;renderLocation();}else{try{const value=JSON.parse(point);if(Array.isArray(value)&&value.length===2&&value.every(v=>Number.isFinite(v)&&v>=0&&v<=1))await chooseLocation(value);}catch{message('Место из ссылки не удалось восстановить. Выберите его заново.',true);}}}
-    S.explorer?.setLayer(S.metric);
+    const layer=params.get('layer');
+    S.explorer?.setLayer(name==='map'&&['base','terrain','clay','ph','sensors'].includes(layer)?layer:S.metric);
     if(run!==routeRun)return;
     const step=routes.indexOf(name);go(step>0&&(step===6||step===5||step===4||step===1||S.detail?.pair)?step:1,false);writeRoute(true);
   }
@@ -1053,11 +1352,13 @@
       return cached;
     });
     const[data,publicData]=await Promise.all([state,api('/scouting/assets/public-context.json')]);S.data=data;S.public=publicData;
+    renderArchiveLinks();renderArchivedInspections();
     $('snapshot-date').textContent=date(data.snapshot_at);$('area-count').textContent=String(data.items.length);
     for(const period of data.periods)for(const id of ['period','period-mobile','history-period']){const option=el('option',period.id==='recent2026'?'Июль–октябрь 2026':period.label,$(id));option.value=period.id;}
     for(const item of data.items){const option=el('option','Площадь '+item.id,$('manual-task-area'));option.value=item.id;}
+    for(const item of data.farm_fields||[]){const option=el('option','Поле '+item.field+' · '+item.area_ha+' га',$('manual-task-area'));option.value=item.id;}
     $('period').value=data.default_period||'recent2026';$('history-period').value=$('period').value;
-    S.today=window.ScoutingToday.create({api,getData:()=>S.data,onNotice:message,onChange:context,
+    S.today=window.ScoutingToday.create({api,getData:()=>S.data,onNotice:message,onChange:context,weather:publicData.weather,
       onOpenArea:fid=>{go(1);selectArea(fid,true);}});
     S.planner=window.ScoutingPlans.create({api,getData:()=>S.data,onChange:context,onNotice:message,onRefresh:data=>{S.data=data;},onOpenTask:task=>{
       const p=task.payload;

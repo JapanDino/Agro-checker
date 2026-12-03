@@ -78,6 +78,17 @@ class SitingTest(unittest.TestCase):
             self.assertEqual(r['factors'][3]['details']['count'], 1)
             self.assertNotIn('focus', [s['kind'] for s in r['sites']])
 
+    def test_current_farm_import_provides_a_geolocated_focus(self):
+        with TemporaryDirectory() as d:
+            store = FieldStore(Path(d))
+            point = next(site for site in siting.siting(None, 'R11')['sites'] if site['kind'] == 'high')
+            store.append(siting.IMPORT_KIND, siting.STREAM, {'foci': [{
+                'id': 'R11', 'date': '2026-05-10', 'disease': 'септориоз',
+                'point': {'latitude': point['latitude']+0.0004, 'longitude': point['longitude']}
+            }]})
+            result = siting.siting(store, 'R11')
+            self.assertEqual(result['sites'][0]['kind'], 'focus')
+
     def test_invalid_fid(self):
         for fid in ('R00', 'R28', '', None, '../x'):
             with self.subTest(fid=fid):

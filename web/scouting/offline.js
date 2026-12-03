@@ -1,11 +1,11 @@
 'use strict';
 
 const prefix = 'agropulse-scouting-';
-const cacheName = prefix + '3';
+const cacheName = prefix + '10';
 const shell = '/scouting';
 const pages = [shell, '/scouting/inspections', '/workstation/'];
 const assets = [
-  'app.js', 'map.js', 'plans.js', 'drafts.js', 'visit-drafts.js', 'review-card.js', 'design.js',
+  'app.js', 'map.js', 'plans.js', 'drafts.js', 'visit-drafts.js', 'review-card.js', 'design.js', 'shell.js', 'shell.css',
   'pulse.js', 'showcase.js', 'today.js', 'pulse.css', 'pulse-screens.css',
   'assets/fonts/manrope-cyrillic-wght-normal.woff2', 'assets/fonts/manrope-latin-wght-normal.woff2',
   'styles.css', 'workspace.css', 'theme.css', 'interior.css', 'experience.css',
@@ -13,7 +13,9 @@ const assets = [
   'assets/leaflet.js', 'assets/leaflet.css', 'assets/public-context.json', 'assets/basemap.jpg',
   'assets/wide-basemap.jpg', 'assets/terrain.png', 'assets/clay.png', 'assets/ph.png'
 ].map(path => shell + '/' + path).concat([
-  '/workstation/workstation.js', '/workstation/workstation.css', '/workstation/farm-basemap.jpg'
+  '/workstation/workstation.js', '/workstation/field20-morning.js', '/workstation/microzone-pilot.js', '/workstation/workstation.css',
+  '/workstation/field20-presentation.css', '/workstation/field20-map.css', '/workstation/field20-landscape.jpg',
+  '/workstation/farm-basemap.jpg'
 ]);
 
 self.addEventListener('install', event => {

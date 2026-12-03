@@ -128,7 +128,7 @@ const dist=(a,b)=>hav(llOf(a),llOf(b))*1.3; /* ×1.3: field roads instead of a s
 const KEY='agropulse:desk:v3';
 let saved={};try{saved=JSON.parse(localStorage.getItem(KEY)||'{}')||{};}catch(e){saved={};}
 const S={
-  view:'today',D:TODAY,sel:'R11',filter:'all',tab:'why',mapLayer:'status',
+  view:'today',demo:location.protocol==='file:',D:TODAY,sel:'R11',filter:'all',tab:'why',mapLayer:'status',
   collapsed:Object.assign({normal:true,none:true},saved.collapsed||{}),
   marks:Array.isArray(saved.marks)?saved.marks:[{fid:'R02',i:ix(5,17),result:'clean',tier:'флаговый и F-1',text:'Флаговый лист и F-1 чистые.'}],
   trip:Array.isArray(saved.trip)?saved.trip:['R11','R07'],
@@ -152,7 +152,6 @@ function applyOverrides(){
   (o.foci||[]).forEach(x=>{if(!FOCI.some(y=>y.fid===id&&y.i===x.i))FOCI.push(Object.assign({fid:id,src:'учёт'},x));});});
 }
 applyOverrides();
-document.getElementById('farm-sub').textContent='27 полей · '+FIELDS.reduce((a,f)=>a+f.ha,0).toLocaleString('ru-RU')+' га';
 
 /* ═════════ Risk engine (same order as agro_checker/field_risk.py) ═════════ */
 function wxOf(f,i){if(f.sensor&&SENSOR[i])return Object.assign({src:'node'},SENSOR[i]);return Object.assign({src:'era5'},WX[i]||{wet:0,t:0,rain:0,rh:0});}
@@ -287,12 +286,6 @@ function upcoming(D){
 
 /* ═════════ Icons ═════════ */
 const IC={
-  today:'<path d="M6 16V11a6 6 0 0 1 12 0v5l2 2H4Z"/><path d="M10 21h4"/>',
-  map:'<path d="m3 6 6-3 6 3 6-3v15l-6 3-6-3-6 3Z"/><path d="M9 3v15M15 6v15"/>',
-  season:'<rect x="3" y="4" width="18" height="16" rx="2"/><path d="M3 9h18M8 4v16M13 4v16M18 4v16"/>',
-  trips:'<circle cx="6" cy="5" r="2"/><circle cx="18" cy="19" r="2"/><path d="M8 5h8a4 4 0 0 1 0 8H8a3 3 0 0 0 0 6h8"/>',
-  journal:'<path d="M3 11a9 9 0 1 1 2 7M3 4v7h7"/><path d="M12 7v6l4 2"/>',
-  data:'<path d="M4 6c0-1.7 3.6-3 8-3s8 1.3 8 3-3.6 3-8 3-8-1.3-8-3Z"/><path d="M4 6v12c0 1.7 3.6 3 8 3s8-1.3 8-3V6M4 12c0 1.7 3.6 3 8 3s8-1.3 8-3"/>',
   plus:'<path d="M12 5v14M5 12h14"/>',check:'<path d="m5 12 5 5 9-10"/>',spot:'<circle cx="12" cy="12" r="7"/><circle cx="12" cy="12" r="2"/>',
   up:'<path d="m6 15 6-6 6 6"/>',down:'<path d="m6 9 6 6 6-6"/>',x:'<path d="M6 6l12 12M18 6 6 18"/>',
   pin:'<path d="M12 21s-7-6.2-7-12a7 7 0 0 1 14 0c0 5.8-7 12-7 12Z"/><circle cx="12" cy="9" r="2.5"/>',
@@ -303,42 +296,72 @@ const IC={
   alert:'<path d="M12 3 2 20h20Z"/><path d="M12 10v4M12 17.5v.01"/>',info:'<circle cx="12" cy="12" r="9"/><path d="M12 11v6M12 7.5v.01"/>',
   brief:'<path d="M5 4h14v16H5z"/><path d="M8 8h8M8 12h8M8 16h5"/>',bolt:'<path d="M13 2 4 14h7l-1 8 9-12h-7Z"/>',
   spray:'<path d="M4 21h7M7.5 21v-5M4 16h7l1-4H3Z"/><path d="M13 11l7-3M13 12.5h8M13 14l7 3"/>',
-  cloud:'<path d="M7 18h10a4 4 0 0 0 .5-8 6 6 0 0 0-11.4 1.5A3.3 3.3 0 0 0 7 18Z"/>',
   ext:'<path d="M14 4h6v6M20 4l-9 9M18 14v5a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V7a1 1 0 0 1 1-1h5"/>'
 };
-const icon=n=>'<svg class="i" viewBox="0 0 24 24" aria-hidden="true">'+IC[n]+'</svg>';
+const icon=n=>IC[n]?'<svg class="i" viewBox="0 0 24 24" aria-hidden="true">'+IC[n]+'</svg>':window.AgroShell.icon(n);
 
 /* ═════════ Shell ═════════ */
-const VIEWS=[{id:'today',label:'Сегодня'},{id:'map',label:'Карта'},{id:'season',label:'Сезон'},{id:'trips',label:'Выезд'},{id:'journal',label:'Журнал'},{id:'data',label:'Данные'}];
+window.AgroShell.mount();
+const VIEWS=window.AgroShell.sections;
+const farmPages=Object.fromEntries(VIEWS.filter(view=>view.href.startsWith('/scouting')).map(view=>[view.id,view.href]));
+const workstationNav=new Set(VIEWS.filter(view=>!farmPages[view.id]).map(view=>view.id));
+const demoNav=new Set(VIEWS.filter(view=>view.id!=='sensors').map(view=>view.id));
 const $main=document.getElementById('main');
 const fieldJournal=document.getElementById('field-journal');
 const fieldJournalFrame=document.getElementById('field-journal-frame');
-function openFieldJournal(fid){
+function openFieldJournal(fid,site,record){
   if(location.protocol==='file:')return;
-  const url='/scouting/inspections'+(fid?'?field='+encodeURIComponent(fid):'');
+  let url='/scouting/inspections'+(fid?'?field='+encodeURIComponent(fid):'');
+  if(site){
+    const params=new URLSearchParams({lat:site.latitude,lon:site.longitude});
+    if(site.source==='node'){
+      params.set('zone',site.zone_name);
+      params.set('zone_id',site.id);
+      params.set('date',site.signal_date);
+      if(site.inspect_from)params.set('from',site.inspect_from);
+    }
+    url+=(site.source==='node'?'#risk?':'#sensor?')+params;
+  }
+  if(record){
+    const params=new URLSearchParams({area:fid,task:record.task_id});
+    if(record.id)params.set('visit',record.id);
+    url+='#history?'+params;
+  }
   fieldJournal.showModal();
-  if(fieldJournalFrame.getAttribute('src')!==url)fieldJournalFrame.src=url;
+  if(site||record||fieldJournalFrame.getAttribute('src')!==url)fieldJournalFrame.src=url;
   else fieldJournalFrame.contentWindow?.dispatchEvent(new Event('focus'));
 }
-if(location.protocol!=='file:'){
-  fieldJournalFrame.src='/scouting/inspections';
-}
-function fieldJournalLink(fid){
-  if(location.protocol==='file:')return '';
-  return '<button type="button" class="btn btn-primary" data-act="field-journal"'+(fid?' data-field="'+esc(fid)+'"':'')+'>Задачи и осмотры хозяйства</button>';
+function fieldJournalLink(fid,label='Задачи и осмотры хозяйства'){
+  if(S.demo||location.protocol==='file:')return '';
+  return '<button type="button" class="btn btn-primary" data-act="field-journal"'+(fid?' data-field="'+esc(fid)+'"':'')+'>'+esc(label)+'</button>';
 }
 function renderRail(){
-  const c=counts(S.D);
-  document.getElementById('rail').innerHTML=VIEWS.map(v=>{let b='';
-    if(v.id==='today'&&c.risk)b='<span class="badge" aria-label="'+c.risk+' в риске">'+c.risk+'</span>';
-    if(v.id==='trips'&&S.trip.length)b='<span class="badge n" aria-label="'+S.trip.length+' в выезде">'+S.trip.length+'</span>';
-    return (v.id==='data'?'<span class="spacer"></span>':'')+'<button type="button" data-nav="'+v.id+'"'+(S.view===v.id?' aria-current="page"':'')+'><span class="ic">'+icon(v.id)+'</span>'+v.label+b+'</button>';}).join('');
-  const lc=SAT.filter(s=>s.i<=TODAY&&s.cloud<=20).slice(-1)[0];
-  document.getElementById('fresh').innerHTML='<i></i><span>ERA5 по <b>'+fmtS(DATA_END)+'</b></span><span class="long">· снимок <b>'+(lc?fmtS(lc.i):'—')+'</b> · узел R07 <b>на связи</b></span>';
+  const training=isTrainingMorning();
+  document.querySelector('.example').hidden=!S.demo;
+  document.getElementById('leave-example').hidden=!S.demo||location.protocol==='file:';
+  const search=document.getElementById('open-pal'),label=S.demo?'Поле, дата или команда':'Найти поле или раздел';
+  search.hidden=training;
+  search.querySelector('span').textContent=label;
+  search.setAttribute('aria-label',label+' (Ctrl+K)');
+  document.querySelector('label[for="pal-q"]').textContent=label;
+  const active=isExample()||S.view==='field20'?'today':S.view;
+  window.AgroShell.renderNav(active,{buttons:training?new Set():S.demo?demoNav:workstationNav,
+    badges:S.demo?{today:counts(S.D).risk,trips:S.trip.length}:{}});
+  renderFreshness();
+}
+function renderFreshness(){
+  const training=isTrainingMorning();
+  window.AgroShell.context({
+    label:training?'Учебный режим':S.demo?'Учебное хозяйство':'Хозяйство',
+    caption:S.demo?'27 полей':training?'Поле №20 · сезон 2027':window.AgroShell.farmCaption(farmSeasons),
+    date:!S.demo&&!training?farmSeasons.weather?.last_date:null,
+    training,localData:true
+  });
 }
 function focusKey(el){
   if(!el||el===document.body||el===$main)return null;
   if(el.id)return '#'+CSS.escape(el.id);
+  if(el.dataset.parcel&&el.closest('#farm-parcels'))return '#farm-parcels [data-parcel="'+CSS.escape(el.dataset.parcel)+'"]';
   let s=el.tagName.toLowerCase(),any=false;
   ['nav','filter','layer','jf','tab','move','dir','remove','act','field','grp'].forEach(a=>{if(el.dataset&&el.dataset[a]!=null){s+='[data-'+a+'="'+CSS.escape(el.dataset[a])+'"]';any=true;}});
   return any?s:null;
@@ -351,25 +374,75 @@ function flip(prev){
 let qScroll=0,fScroll=0;
 function render(opts){
   opts=opts||{};
+  sensorDesk.map?.remove();
+  sensorDesk.map=null;
   const fk=focusKey(document.activeElement);
   const prev=opts.flip?snapshotRows():null;
   const q=document.getElementById('qpane'),fp=document.getElementById('fpane');if(q)qScroll=q.scrollTop;if(fp)fScroll=fp.scrollTop;
   renderRail();
   const v=S.view;
-  $main.innerHTML=v==='map'?viewMap():v==='season'?viewSeason():v==='trips'?viewTrips():v==='journal'?viewJournal():v==='data'?viewData():viewToday();
+  if(!S.demo&&v==='field20'){
+    window.Field20Morning.mount($main,new URLSearchParams(location.hash.split('?')[1]).get('date')||'',isTrainingMorning());
+    return;
+  }
+  window.Field20Morning.unmount();
+  if(S.demo){
+    const demoViews={map:viewMap,season:viewSeason,trips:viewTrips,journal:viewJournal,data:viewData};
+    $main.innerHTML=(demoViews[v]||viewToday)();
+  }else{
+    const farmViews={sensors:viewSensors,season:viewFarmSeason,data:viewFarmSources};
+    $main.innerHTML=(farmViews[v]||viewFarmToday)();
+  }
   const q2=document.getElementById('qpane'),f2=document.getElementById('fpane');if(q2)q2.scrollTop=qScroll;if(f2)f2.scrollTop=opts.resetField?0:fScroll;
   drawTimeline();
-  if(v==='data')bindDrop();
+  if(v==='data'&&S.demo)bindDrop();
+  if(!S.demo&&(v==='data'||v==='season'))bindFarmSeasons();
+  if(!S.demo&&v==='today'&&farmToday.parcel)revealFarmParcel(false);
+  if(v==='sensors'){
+    window.MicrozonePilot.bind($main,sensorDesk.pilot,loadSensorDesk,date=>{
+      sensorDesk.pilotDate=date;
+      sensorDesk.linkedZone=null;
+      history.replaceState(null,'','#sensors?'+new URLSearchParams({field:sensorDesk.fid,date}));
+      loadSensorDesk();
+    });
+    mountSensorMap();
+  }
   if(opts.reveal){const r=document.querySelector('.qrow[data-field="'+S.sel+'"]');if(r)r.scrollIntoView({block:'nearest'});}
   flip(prev);
   if(fk){const n=document.querySelector(fk);if(n&&!n.disabled)n.focus({preventScroll:true});}
   fitSticky();
 }
 function fitSticky(){const fp=document.getElementById('fpane');if(!fp||!fp.classList.contains('pane'))return;fp.classList.remove('stick');fp.classList.toggle('stick',innerWidth>1080&&fp.offsetHeight<$main.clientHeight-32);}
-function go(view){
-  stopPlay();S.view=view;
-  if(location.hash!=='#'+view){try{history.replaceState(null,'','#'+view);}catch(e){location.hash=view;}}
+function go(view,demo=S.demo){
+  if(!demo&&Object.hasOwn(farmPages,view)){location.assign(farmPages[view]);return;}
+  stopPlay();S.demo=demo||view==='example';
+  S.view=S.demo&&view==='today'&&location.protocol!=='file:'?'example':view;
+  const hash=view==='today'&&farmToday.date?'#today?date='+encodeURIComponent(farmToday.date):
+    view==='sensors'?'#sensors?'+new URLSearchParams({field:sensorDesk.fid,
+      ...(sensorDesk.pilotDate?{date:sensorDesk.pilotDate}:{}),...(sensorDesk.linkedZone?{zone:sensorDesk.linkedZone}:{})}):'#'+view;
+  const target=S.demo&&location.protocol!=='file:'?(isExample()?'#example':'#example-'+view):hash;
+  if(location.hash!==target){try{history.pushState(null,'',target);}catch(e){location.hash=target;}}
   render();$main.scrollTop=0;
+  if(!S.demo&&view==='today')loadFarmToday();
+  if(!S.demo&&view==='season')loadFarmArchive();
+  if(view==='sensors')loadSensorDesk();
+}
+const field20Href='#today?season=2027&field=20';
+function isTrainingMorning(){
+  return S.view==='field20' && new URLSearchParams(location.hash.split('?')[1]).get('mode')==='training';
+}
+function field20Entry(){
+  const crop=farmSeasons.rotation?.['2027']?.find(row=>String(row.field)==='20');
+  const meta=['Сезон 2027'];
+  if(crop?.crop)meta.push(esc(crop.crop));
+  if(Number.isFinite(crop?.area_ha))meta.push(farmValue(crop.area_ha)+' га');
+  const compact=S.view==='season';
+  return '<section class="field20-feature'+(compact?' field20-feature-compact':'')+'" aria-labelledby="field20-entry-title">'+
+    '<div class="field20-feature-content"><p class="field20-meta">'+meta.join(' · ')+'</p>'+
+    '<h2 id="field20-entry-title">Утренний обход <span>поля №20</span></h2>'+
+    '<div class="field20-feature-actions"><a class="btn morning-entry" href="'+field20Href+'">Открыть карточку поля '+icon('right')+'</a>'+
+    '<a class="btn field20-example-entry" href="'+field20Href+'&amp;mode=training">'+icon('play')+' Учебное утро 17 мая</a></div></div>'+
+    (compact?'':'<small class="field20-image-credit">Иллюстрация</small>')+'</section>';
 }
 function setDate(D){D=Math.max(MIN_D,Math.min(DATA_END,D));if(D===S.D)return;S.D=D;render({flip:true});}
 
@@ -446,6 +519,306 @@ function tipFor(i){
 }
 
 /* ═════════ Today ═════════ */
+const farmToday={data:null,date:'',request:0,error:false,parcel:null};
+const sensorDesk={fid:'R27',fields:null,data:null,bundle:null,map:null,selected:null,error:false,request:0,pilot:null,pilotDate:null,linkedZone:null};
+const farmStatus={risk:'Риск',check:'Проверить',normal:'Без сигнала',no_data:'Недостаточно данных',no_rules:'Нет правил для культуры'};
+
+function sensorInspection(site,drafts){
+  const {task_ids=[],pending_task_id,visit}=site.inspection||{};
+  const draft=drafts.find(item=>item.queued&&task_ids.includes(item.taskId))||
+    drafts.find(item=>task_ids.includes(item.taskId));
+  if(draft)return {label:draft.queued?'Ждёт отправки':'Есть офлайн-черновик',kind:'pending',taskId:draft.taskId};
+  if(pending_task_id)return {label:'Назначен',kind:'pending',taskId:pending_task_id};
+  if(visit)return {label:'Сохранён в журнале',kind:'saved'};
+  return {label:'Осмотр не назначен',kind:'none'};
+}
+
+function viewSensors(){
+  const {fid,data,selected,error}=sensorDesk;
+  const names=new Map((farmToday.data?.fields||[]).filter(field=>field.fid).map(field=>[field.fid,'Поле '+field.field]));
+  const option=(id,label)=>'<option value="'+esc(id)+'"'+(id===fid?' selected':'')+'>'+esc(label)+'</option>';
+  const archive=Object.keys(MAPGEO.fields).map(id=>option(id,names.has(id)?names.get(id)+' · '+id:id)).join('');
+  const fields=sensorDesk.fields||[];
+  const imported=fields.map(field=>option(field.id,'Поле '+field.field+' · '+farmValue(field.area_ha)+' га')).join('');
+  const pending=!sensorDesk.fields&&/^A\d{2}-\d+$/.test(fid)?option(fid,'Загрузка поля…'):'';
+  const options=pending+(imported?'<optgroup label="Поля из карты АгроМон">'+imported+'</optgroup><optgroup label="Архивные обводки">'+archive+'</optgroup>':archive);
+  let content='<p role="status">'+(location.protocol==='file:'?'Откройте рабочее место через сервер.':error?'Не удалось загрузить точки. Повторите запрос.':'Загружаем точки для выезда…')+'</p>';
+  if(data?.fid===fid&&!error){
+    const sites=data.sites.map(site=>{
+      const active=site.id===selected;
+      const status='<span class="sensor-inspection-status '+site.inspectionKind+'">'+esc(site.inspectionLabel)+'</span>';
+      const button=(action,label)=>'<button type="button" class="btn btn-sm btn-secondary" data-act="'+action+'" data-site="'+esc(site.id)+'">'+label+'</button>';
+      const visit=site.inspection?.visit;
+      const taskAction=site.pendingTaskId?button('sensor-open-task','Открыть задачу'):visit?'':button('sensor-task','Назначить осмотр');
+      const visitAction=visit?button('sensor-open-visit',visit.has_photo?'Открыть осмотр с фото':'Открыть осмотр в журнале'):'';
+      return '<li class="farm-inspection"><button type="button" class="sensor-site" data-act="sensor-site" data-site="'+esc(site.id)+'" aria-pressed="'+active+'"><b>'+site.rank+'. '+esc(site.name)+'</b><span>'+site.latitude.toFixed(5)+', '+site.longitude.toFixed(5)+'</span></button>'+
+        status+'<p>'+esc(site.reasons.join(' '))+'</p><div class="farm-inspection-actions">'+taskAction+visitAction+'</div></li>';
+    }).join('');
+    const factors=data.factors.map(factor=>'<div><dt>'+esc(factor.name)+'</dt><dd>'+esc(factor.summary)+'</dd></div>').join('');
+    const title=data.boundary?'Поле '+esc(data.field)+' · '+farmValue(data.area_ha)+' га':'Карта '+esc(fid);
+    const source=data.boundary?'Карта АгроМон за 2025 год. Географическая привязка приблизительная.':'Границы приблизительные.';
+    content='<div class="sensor-layout"><section class="card block farm-seasons"><h2>'+title+'</h2><div id="sensor-map" aria-label="Карта точек и измеряемых микрозон"></div><p class="hint">'+source+' Перед монтажом проверьте поверхность, доступ, связь и питание.</p></section>'+
+      '<section class="card block farm-seasons"><h2>Точки для обследования</h2>'+(sites?'<ol class="farm-inspections">'+sites+'</ol>':'<p>По доступным слоям подходящие точки не выделились.</p>')+
+      '<details class="farm-gap-group"><summary>Что учтено</summary><dl class="sensor-factors">'+factors+'</dl></details></section></div>'+
+      window.MicrozonePilot.render(sensorDesk.pilot?.fid===fid?sensorDesk.pilot:null);
+  }
+  return '<section class="view" aria-labelledby="h-sensors"><div class="head"><div><h1 id="h-sensors">Датчики</h1><p class="lede">Выберите точки установки и сравните условия в измеряемых микрозонах.</p></div></div>'+
+    '<div class="card block farm-seasons"><div class="farm-data-control sensor-controls"><label for="sensor-field">Поле</label><select id="sensor-field">'+options+'</select><button type="button" class="btn btn-sm btn-secondary" data-act="sensor-refresh">Обновить</button>'+
+    (sensorDesk.pilot?.fid===fid?'<button type="button" class="btn btn-sm btn-primary" data-act="sensor-pilot">Данные узлов</button>':'')+'</div></div>'+content+'</section>';
+}
+
+function mountSensorMap(){
+  const container=document.getElementById('sensor-map');
+  if(!container||!sensorDesk.bundle||!window.ScoutingMap)return;
+  const zones=(sensorDesk.pilot?.zones||[]).map(zone=>({...zone,
+    mapLabel:zone.zone_name+' · '+(farmStatus[zone.status]||'Недостаточно данных'),
+    mapColor:{risk:'#a33831',check:'#a45820',normal:'#146d75',no_data:'#586674'}[zone.status]
+  }));
+  const estimates=new Map((sensorDesk.pilot?.estimates||[]).map(zone=>[zone.id,zone]));
+  const candidates=sensorDesk.data.sites.map(site=>{
+    const estimate=estimates.get(site.id);
+    return estimate&&estimate.status!=='no_data'?{...site,mapLabel:site.name+' · расчёт: '+farmStatus[estimate.status],
+      mapColor:'#705a89',mapDash:'4 4'}:site;
+  });
+  sensorDesk.map=window.ScoutingMap.sensorMap({
+    container,bundle:sensorDesk.bundle,fid:sensorDesk.fid,boundary:sensorDesk.data.boundary,
+    candidates:[...candidates,...zones],onSelect:selectSensorSite
+  });
+  selectSensorSite(sensorDesk.selected);
+}
+
+function selectSensorSite(id){
+  sensorDesk.selected=id;
+  sensorDesk.map?.highlight(id);
+  $main.querySelectorAll('[data-act="sensor-site"]').forEach(button=>button.setAttribute('aria-pressed',String(button.dataset.site===id)));
+  const point=sensorDesk.data?.sites.find(site=>site.id===id)||sensorDesk.pilot?.zones.find(zone=>zone.id===id);
+  window.MicrozonePilot.select($main,point);
+}
+
+async function loadSensorDesk(){
+  if(location.protocol==='file:')return;
+  const request=++sensorDesk.request;
+  const fid=sensorDesk.fid;
+  const json=async url=>{
+    const response=await fetch(url);
+    if(!response.ok)throw new Error('Sensor data request failed');
+    return response.json();
+  };
+  try{
+    const [data,bundle,drafts,fields,pilot]=await Promise.all([
+      json('/api/scouting/siting?fid='+encodeURIComponent(fid)),
+      sensorDesk.bundle||json('/scouting/assets/public-context.json'),
+      window.ScoutingVisitDrafts?.list().catch(()=>[])||[],
+      sensorDesk.fields||json('/api/scouting/siting').catch(()=>null),
+      window.MicrozonePilot.load(fid,sensorDesk.pilotDate).catch(()=>null)
+    ]);
+    if(request!==sensorDesk.request)return;
+    for(const site of data.sites){
+      const inspection=sensorInspection(site,drafts);
+      Object.assign(site,{inspectionLabel:inspection.label,inspectionKind:inspection.kind,pendingTaskId:inspection.taskId});
+    }
+    const points=[...(pilot?.zones||[]),...data.sites];
+    const selected=sensorDesk.linkedZone||sensorDesk.selected;
+    Object.assign(sensorDesk,{data,bundle,fields,pilot,error:false,
+      selected:points.some(site=>site.id===selected)?selected:points[0]?.id});
+  }catch{
+    if(request!==sensorDesk.request)return;
+    sensorDesk.error=navigator.onLine||sensorDesk.data?.fid!==fid;
+    if(!sensorDesk.error){
+      const drafts=await (window.ScoutingVisitDrafts?.list().catch(()=>[])||[]);
+      if(request!==sensorDesk.request)return;
+      for(const site of sensorDesk.data.sites){
+        const inspection=sensorInspection(site,drafts);
+        Object.assign(site,{inspectionLabel:inspection.label,inspectionKind:inspection.kind,pendingTaskId:inspection.taskId});
+      }
+    }
+  }
+  if(S.view==='sensors')render();
+}
+
+function farmInspectionRow(field){
+  const dates=field.inspect_by?(field.inspect_from?farmDate(field.inspect_from)+' — '+farmDate(field.inspect_by):'до '+farmDate(field.inspect_by)):'';
+  const sensor=field.sensor_fid||field.fid;
+  const journal=field.fid||field.sensor_fid;
+  return '<li class="farm-inspection" tabindex="-1" data-parcel="'+esc(parcelKey(field))+'"><div class="farm-inspection-heading"><strong>Поле '+esc(field.field)+' · '+farmValue(field.area_ha)+' га</strong><span>'+esc(field.crop)+'</span><b>'+farmStatus[field.status]+'</b></div>'+
+    (dates?'<p>Срок осмотра '+dates+'</p>':'')+
+    (field.reasons.length?'<ul>'+field.reasons.map(reason=>'<li>'+esc(reason)+'</li>').join('')+'</ul>':'')+
+    (field.missing.length?'<ul>'+field.missing.map(reason=>'<li>'+esc(reason)+'</li>').join('')+'</ul>':'')+
+    (field.data_source_label?'<p class="hint">'+esc(field.data_source_label)+(field.hourly_through?' · по '+farmDate(field.hourly_through):'')+'</p>':'')+
+    (sensor?'<div class="farm-inspection-actions"><span class="hint">'+(field.sensor_fid?'Контур АгроМон · 2025':'Обводка '+esc(field.fid)+' · приблизительная привязка')+'</span><button type="button" class="btn btn-sm btn-secondary" data-act="field-journal" data-field="'+esc(journal)+'">Осмотры поля</button><button type="button" class="btn btn-sm btn-ghost" data-act="open-sensors" data-field="'+esc(sensor)+'">Датчики</button></div>':'')+'</li>';
+}
+
+function parcelKey(field){return [field.field,field.area_ha,field.crop].join('|');}
+function revealFarmParcel(focus){
+  const row=document.querySelector('#farm-parcels [data-parcel="'+CSS.escape(farmToday.parcel)+'"]');
+  if(!row)return;
+  row.closest('details').open=true;
+  if(focus)row.focus();
+}
+
+function farmWeatherTimeline(days, selected, earliest){
+  if(!days?.some(day=>[day.min_c,day.max_c,day.rain_mm,day.wet_hours].some(Number.isFinite)))return '';
+  const temperatures=days.flatMap(day=>[day.min_c,day.max_c]).filter(Number.isFinite);
+  const tempFloor=Math.floor(Math.min(0,...temperatures)/5)*5;
+  const tempCeiling=Math.max(tempFloor+5,Math.ceil(Math.max(0,...temperatures)/5)*5);
+  const rainCeiling=Math.max(1,Math.ceil(Math.max(0,...days.map(day=>day.rain_mm??0))));
+  const metrics=[
+    {label:'Температура · АгроМон',min:tempFloor,max:tempCeiling,unit:'°C',color:'temp',
+      values:day=>[day.min_c,day.max_c]},
+    {label:'Осадки · АгроМон',min:0,max:rainCeiling,unit:'мм',color:'rain',
+      values:day=>[0,day.rain_mm]},
+    {label:'Влажные часы · ERA5',min:0,max:24,unit:'ч',color:'wet',
+      values:day=>[0,day.wet_hours]}
+  ];
+  const charts=metrics.map(metric=>{
+    const percent=value=>100*(value-metric.min)/(metric.max-metric.min);
+    const columns=days.map(day=>{
+      const [low,high]=metric.values(day);
+      const available=Number.isFinite(low)&&Number.isFinite(high);
+      const value=available?(metric.color==='temp'?farmValue(low)+'…'+farmValue(high):farmValue(high))+' '+metric.unit:'Нет данных';
+      const title=farmDate(day.date)+' · '+value;
+      const bar=available?'<i class="farm-chart-bar" data-style="--bar-start:'+percent(low)+'%;--bar-height:'+Math.max(0,percent(high)-percent(low))+'%"></i>':'<i class="farm-chart-missing">–</i>';
+      return '<button type="button" id="farm-chart-'+metric.color+'-'+esc(day.date)+'" class="farm-chart-day" data-act="farm-chart-date" data-date="'+esc(day.date)+'" title="'+esc(title)+'" aria-label="'+esc(title)+'"'+(day.date===selected?' aria-current="date"':'')+(day.date<earliest?' disabled':'')+'><span class="farm-chart-plot" aria-hidden="true">'+bar+'</span><span aria-hidden="true">'+esc(day.date.slice(-2))+'</span></button>';
+    }).join('');
+    return '<div class="farm-chart '+metric.color+'"><h3>'+metric.label+'</h3><div class="farm-chart-body"><div class="farm-chart-scale" aria-hidden="true"><span>'+farmValue(metric.max)+'</span><span>'+farmValue(metric.min)+'</span></div><div class="farm-chart-days">'+columns+'</div></div></div>';
+  }).join('');
+  return '<section class="farm-chart-section" aria-labelledby="farm-weather-chart"><h2 id="farm-weather-chart">Погода за 10 дней</h2><div class="farm-charts">'+charts+'</div><p class="hint">Нажмите на день, чтобы сменить дату расчёта. Прочерк означает пропуск в данных. Влажные часы определяются по влажности воздуха или осадкам ERA5.</p></section>';
+}
+
+function farmMicrozoneRow(zone){
+  const dates=zone.inspect_from?farmDate(zone.inspect_from)+' — '+farmDate(zone.inspect_by):'до '+farmDate(zone.inspect_by);
+  return '<li class="farm-inspection"><div class="farm-inspection-heading"><strong>Поле '+esc(zone.field)+' · '+
+    esc(zone.zone_name)+'</strong><span>'+esc(zone.crop)+'</span><b>'+farmStatus[zone.status]+'</b></div>'+
+    '<p>Осмотр '+dates+' · по замерам узла «'+esc(zone.name)+'»</p><ul>'+
+    zone.reasons.map(reason=>'<li>'+esc(reason)+'</li>').join('')+'</ul>'+
+    '<div class="farm-inspection-actions"><button type="button" class="btn btn-sm btn-secondary" data-act="farm-zone-journal" data-site="'+esc(zone.id)+
+    '">Назначить осмотр</button><button type="button" class="btn btn-sm btn-ghost" data-act="farm-zone-open" data-site="'+esc(zone.id)+
+    '">Открыть микрозону</button></div></li>';
+}
+
+function archiveValidationCase(item){
+  const outcome={
+    found:'Сигнал до осмотра · '+(item.signal_date?farmDate(item.signal_date):''),
+    missed:'Модель пропустила случай',
+    no_data:'Оценка модели недоступна',
+    conflicting:'Противоречивые отметки осмотра'
+  }[item.status];
+  const weather=item.weather;
+  const episodes=weather.episodes.map(episode=>'<li>'+farmDate(episode.date)+' · '+episode.wet_hours+
+    ' ч по погодному порогу, '+farmValue(episode.mean_temp_c)+' °C · окно '+farmDate(episode.inspect_from)+
+    ' — '+farmDate(episode.inspect_by)+'</li>').join('');
+  return '<li class="farm-inspection"><div class="farm-inspection-heading"><strong>Поле №'+esc(item.field)+' · '+
+    farmValue(item.area_ha)+' га</strong><span>Осмотр '+farmDate(item.observed_on)+'</span><b>'+outcome+'</b></div>'+
+    '<p>'+esc(item.finding)+'</p>'+
+    (item.missing?.length?'<ul>'+item.missing.map(reason=>'<li>'+esc(reason)+'</li>').join('')+'</ul>':'')+
+    '<p>Погодная проверка ERA5 · '+weather.covered_days+' из '+weather.days+' суток до осмотра.</p>'+
+    (episodes?'<p>Погодные эпизоды, окна которых включают дату осмотра</p><ul>'+episodes+'</ul>':
+      '<p>В доступных сутках таких погодных эпизодов нет.</p>')+
+    '<p><a href="/scouting/inspections?field='+encodeURIComponent(item.fid)+'">Открыть осмотр в журнале участка</a></p></li>';
+}
+
+function archiveValidationResult(report){
+  const results=report.scored?'<p>Подтверждённые сигналы '+report.scores.found+' · пропуски '+report.scores.missed+
+    ' · ложные сигналы '+report.scores.false_signals+' · без сигнала и очага '+report.scores.clear+'.</p>'+
+    (report.median_lead_days===null?'':'<p>Медиана от сигнала до подтверждающего осмотра · '+report.median_lead_days+' сут.</p>'):
+    '<p>Точность пока не рассчитана. Для неё нужны датированные осмотры с исходами по этой болезни и полные данные до осмотра.</p>';
+  const cases=report.cases||[];
+  return '<p><strong>'+esc(report.disease)+' · '+esc(report.crop)+'</strong></p>'+
+    '<p>Отметок '+report.observations+' · оценено '+report.scored+' · неполные входы '+report.unavailable+
+    ' · противоречивые исходы '+report.conflicting+'.</p>'+results+
+    (cases.length?'<ul class="farm-inspections">'+cases.map(archiveValidationCase).join('')+'</ul>':'');
+}
+
+function viewArchiveValidation(data){
+  const report=data.archive_validation;
+  if(!report)return '';
+  const windows=(data.weather_archive||[]).slice().reverse();
+  const dates=windows.map(block=>'<button type="button" class="btn btn-sm btn-secondary" data-act="farm-chart-date" data-date="'+
+    esc(block.end)+'">'+farmDate(block.start)+' — '+farmDate(block.end)+'</button>').join('');
+  return '<details class="card block farm-seasons farm-gap-group"><summary>Проверка по архиву</summary>'+
+    (dates?'<p>Периоды с непрерывной почасовой погодой ERA5</p><div class="farm-inspection-actions">'+dates+'</div>':'')+
+    [...(report.additional||[]),report].map(archiveValidationResult).join('')+
+    '<p class="hint">Расчёт воспроизводит условия за '+report.lead_window+' суток до осмотра по архиву ERA5. '+
+    'Погодная проверка использует общую для сектора ячейку и зависит только от погоды.</p>'+
+    '<p><a href="/scouting/inspections">Открыть журнал осмотров</a></p></details>';
+}
+
+function farmWetNight(data){
+  const n=data.wet_night;
+  if(!n)return '';
+  const value=x=>Number(x).toLocaleString('ru-RU',{maximumFractionDigits:1});
+  const estimate=n.estimated_hours===null?'Недостаточно погоды для оценки всей ночи':
+    '<strong>'+value(n.estimated_hours)+' ч увлажнения</strong>';
+  const range=n.range_hours?' · диапазон '+n.range_hours.map(value).join('–')+' ч':'';
+  return '<section class="card block farm-seasons"><h2>Увлажнение за ночь</h2>'+
+    '<p>'+estimate+range+'</p><p class="hint">К 07:00 МСК '+farmDate(n.morning)+
+    ' · ERA5 по сектору хозяйства · погода за '+n.available_hours+' из '+n.expected_hours+' ч.</p>'+
+    '<a class="btn btn-sm btn-secondary" href="/workstation/wet-hours?morning='+encodeURIComponent(n.morning)+'">Разобрать ночь по часам</a> '+
+    '<a class="btn btn-sm btn-secondary" href="/workstation/wet-hours">Проверить по своей станции</a></section>';
+}
+
+function viewFarmToday(){
+  const {data,error}=farmToday;
+  let content='<div class="card block"><p role="status">'+(error?'Не удалось загрузить очередь. Обновите её при наличии связи.':'Загружаем погоду и севооборот…')+'</p></div>';
+  if(data){
+    const {daily,summary,fields,recommendations}=data;
+    const weatherSignals=data.weather_signals||[];
+    const local=data.microzone_recommendations||[];
+    const alerts=data.regional_alerts||[];
+    const regional=alerts.length?'<section class="card block farm-seasons"><h2>Региональные сообщения</h2>'+
+      '<ul>'+alerts.map(alert=>'<li>'+esc(alert.region+' · '+alert.crop+' · '+alert.disease)+' · '+farmDate(alert.observed_on)+'</li>').join('')+'</ul>'+
+      '<p class="hint">Сообщения от других хозяйств. Локальный риск рассчитывается отдельно.</p></section>':'';
+    let queueNote='На эту дату правила не выделили места для осмотра.';
+    if(!fields.length)queueNote='Для расчёта по полям нужен севооборот за '+data.season+' год.';
+    else if(summary.no_rules===fields.length)queueNote='Для культур на этих участках пока нет правил оценки.';
+    else if(summary.no_data)queueNote='Данных для назначения осмотра пока недостаточно. Причины указаны у каждого участка.';
+    const nextAction=summary.no_data?'<a class="btn btn-sm btn-primary" href="/scouting#today?import=records">Добавить полевой учёт</a>':
+      !fields.length?'<button type="button" class="btn btn-sm btn-secondary" data-nav="data">Открыть источники данных</button>':'';
+    const queue='<section class="card block farm-seasons farm-queue" aria-labelledby="farm-queue-title"><div><p class="farm-section-meta">'+
+      (data.archive_mode?'Архивный расчёт':'Сезон '+data.season)+' · '+farmDate(data.date)+'</p><h2 id="farm-queue-title">Места для осмотра</h2></div>'+
+      (local.length?'<h3>Микрозоны по замерам</h3><ol class="farm-inspections">'+local.map(farmMicrozoneRow).join('')+'</ol>':'')+
+      (recommendations.length?'<h3>Поля по общему расчёту</h3><ol class="farm-inspections">'+recommendations.map(farmInspectionRow).join('')+'</ol>':
+        local.length?'':'<p>'+queueNote+'</p>'+(nextAction?'<div class="farm-inspection-actions">'+nextAction+'</div>':''))+
+      (fields.length?'<div class="farm-field-summary"><h3>Статусы полей целиком</h3><dl class="queue-totals">'+Object.entries(farmStatus).filter(([status])=>summary[status]).map(([status,label])=>'<div><dt><button type="button" data-act="show-parcels" data-status="'+status+'" aria-controls="parcels-'+status+'">'+label+'</button></dt><dd>'+summary[status]+'</dd></div>').join('')+'</dl></div>':'')+'</section>';
+    content='<div class="farm-briefing">'+queue+'<section class="card block farm-seasons farm-weather-brief"><div><p class="farm-section-meta">Окно оценки · '+farmDate(data.window_start)+' — '+farmDate(data.date)+'</p><h2>Данные для расчёта</h2></div>'+
+      '<div class="farm-data-control"><label for="farm-today-date">Дата расчёта</label><input type="date" id="farm-today-date" min="'+esc(data.min_date)+'" max="'+esc(data.max_date)+'" value="'+esc(data.date)+'">'+
+      (data.date!==data.max_date?'<button type="button" class="btn btn-sm btn-secondary" data-act="farm-chart-date" data-date="'+esc(data.max_date)+'">Последние данные</button>':'')+'</div>'+
+      (error?'<p role="status">Не удалось обновить очередь. Ниже показан предыдущий расчёт.</p>':'')+
+      (daily?'<p>Суточная погода АгроМон по <strong>'+farmDate(daily.last_date)+'</strong> · '+daily.days_in_window+' из '+data.window_days+' суток в окне. В последний день '+farmValue(daily.min_c)+'…'+farmValue(daily.max_c)+' °C, осадки '+farmValue(daily.rain_mm)+' мм.</p>':'<p>Суточная погода хозяйства за этот период недоступна.</p>')+
+      '<p class="hint">Почасовой ERA5 '+(data.hourly_last_date?'по <strong>'+farmDate(data.hourly_last_date)+'</strong> включительно · '+data.hourly_days_in_window+' из '+data.window_days+' полных суток в окне':'недоступен')+'.</p>'+
+      '</section></div>'+farmWetNight(data)+'<p><a href="/workstation/leaf-wetness">Посмотреть архив окон осмотра по полю №4</a></p>'+
+      regional+farmWeatherTimeline(data.weather_timeline,data.date,data.min_date)+viewArchiveValidation(data)+
+      (data.hourly_days_in_window?'<details class="card block farm-seasons farm-gap-group"><summary id="farm-weather-signals">Погодные сигналы по сектору · '+weatherSignals.length+'</summary><p class="hint">Погодная часть правил для озимых зерновых по ERA5. Оценка конкретного поля учитывает фазу и защиту посева.</p>'+
+        (weatherSignals.length?'<ul class="farm-inspections">'+weatherSignals.map(signal=>'<li class="farm-inspection"><div class="farm-inspection-heading"><strong>'+farmDate(signal.date)+'</strong><span>'+esc(signal.disease)+'</span><b>'+(signal.full?'Погодный порог достигнут':'Близко к погодному порогу')+'</b></div><p>Влажные часы по ERA5: '+signal.wet_hours+' · средняя температура в эти часы '+farmValue(signal.mean_temp_c)+' °C</p></li>').join('')+'</ul>':'<p>За доступные полные сутки погодные условия не приблизились к порогам.</p>')+'</details>':'')+
+      (fields.length?'<section id="farm-parcels" class="card block farm-seasons" aria-labelledby="farm-gaps-title"><h2 id="farm-gaps-title">Все участки · '+fields.length+'</h2>'+
+        Object.keys(farmStatus).map(status=>summary[status]?'<details id="parcels-'+status+'" class="farm-gap-group"><summary>'+farmStatus[status]+' · '+summary[status]+'</summary><ul class="farm-inspections">'+fields.filter(field=>field.status===status).map(farmInspectionRow).join('')+'</ul></details>':'').join('')+
+        '<p><a class="btn btn-sm btn-secondary" href="/scouting#today">Открыть учёт хозяйства и загрузку данных узлов</a></p></section>':'');
+  }
+  return '<section class="view farm-overview" aria-labelledby="h-farm-today"><div class="head"><h1 id="h-farm-today">Обзор хозяйства</h1><div class="acts">'+fieldJournalLink(null,'Журнал осмотров')+
+    '<button type="button" class="btn btn-secondary" data-act="refresh-farm-today">Обновить</button><button type="button" class="btn btn-ghost farm-sources-link" data-nav="data" aria-label="Источники данных" title="Источники данных">'+icon('data')+'<span>Источники данных</span></button></div></div>'+content+
+    '<p><a href="'+field20Href+'">Утренний обход поля №20</a></p></section>';
+}
+
+async function loadFarmToday(){
+  if(location.protocol==='file:')return;
+  const request=++farmToday.request;
+  const query=farmToday.date?'?date='+encodeURIComponent(farmToday.date):'';
+  try{
+    const response=await fetch('/api/workstation/today'+query);
+    if(!response.ok)throw new Error('Farm risk request failed');
+    const data=await response.json();
+    if(request!==farmToday.request)return;
+    farmToday.data=data;
+    farmToday.error=false;
+  }catch{
+    if(request!==farmToday.request)return;
+    farmToday.error=true;
+  }
+  if(S.view==='today')render();
+  else renderRail();
+  if(!S.demo&&$pal.classList.contains('on'))renderPal();
+}
+
 function viewToday(){
   const c=counts(S.D),ch=changes(S.D),up=upcoming(S.D);
   const chip=(k,l)=>'<button type="button" class="'+k+'" data-filter="'+k+'" aria-pressed="'+(S.filter===k)+'"><i></i>'+l+' <b>'+(k==='all'?27:c[k])+'</b></button>';
@@ -461,7 +834,7 @@ function viewToday(){
   }
   if(up.length)dig+='<span class="lbl" data-style="margin-left:8px">Скоро</span>'+up.slice(0,3).map(x=>'<button type="button" '+(x.id?'data-act="select" data-field="'+x.id+'"':'data-act="noop"')+'><b>'+fmtS(x.i)+'</b> '+esc(x.t)+'</button>').join('');
   return '<section class="view fit" aria-labelledby="h-today">'+timelineCard()+
-    '<div class="head"><h1 id="h-today">Очередь осмотра</h1><div class="filters" role="group" aria-label="Фильтр по статусу">'+chip('all','Все')+chip('risk','Риск')+chip('check','Проверить')+chip('normal','Норма')+chip('none','Нет правил')+'</div>'+
+    '<div class="head"><h1 id="h-today">Очередь осмотра · пример 2024</h1><div class="filters" role="group" aria-label="Фильтр по статусу">'+chip('all','Все')+chip('risk','Риск')+chip('check','Проверить')+chip('normal','Норма')+chip('none','Нет правил')+'</div>'+
       '<div class="acts">'+fieldJournalLink()+'<button type="button" class="btn btn-sm btn-secondary" data-act="brief">'+icon('brief')+'Сводка</button><button type="button" class="btn btn-sm btn-soft" data-act="trip-auto">'+icon('bolt')+'Собрать выезд</button></div>'+
       '<div class="digest">'+dig+'</div></div>'+
     '<div class="panes"><div class="pane queue" id="qpane" aria-label="Поля по очереди">'+queueHTML()+'</div><div class="pane" id="fpane">'+fieldHTML(S.sel)+'</div></div>'+
@@ -474,21 +847,28 @@ function queueHTML(){
   ['risk','check','normal','none'].forEach(g=>{
     const list=ids.filter(id=>st(id)===g);if(!list.length)return;
     const col=S.filter==='all'&&S.collapsed[g];
-    h+='<button type="button" class="q-group" data-grp="'+g+'" aria-expanded="'+(!col)+'"><i data-style="background:var(--'+(g==='risk'?'red':g==='check'?'amber':g==='normal'?'green':'planned')+')"></i>'+LABEL[g]+' · '+list.length+(col?' — показать':'')+'<svg class="i chev" viewBox="0 0 24 24" aria-hidden="true">'+IC.down+'</svg></button>';
+    h+='<button type="button" class="q-group" data-grp="'+g+'" aria-expanded="'+(!col)+'"><i aria-hidden="true"></i>'+LABEL[g]+' · '+list.length+(col?' — показать':'')+'<svg class="i chev" viewBox="0 0 24 24" aria-hidden="true">'+IC.down+'</svg></button>';
     if(!col)h+=list.map(qrow).join('');
   });
   return h;
 }
 function qrow(id){
   const f=fieldById(id),e=ev(id),w=whenText(e,S.D);
-  let rib='';for(let i=S.D-13;i<=S.D;i++)rib+='<i class="'+(i<MIN_D?'':st(id,i))+(i===S.D?' cur':'')+'"></i>';
+  let rib='';
+  const daily=[];
+  for(let i=S.D-13;i<=S.D;i++){
+    const status=i<MIN_D?'missing':st(id,i);
+    const description=fmtS(i)+': '+(status==='missing'?'нет расчёта':LABEL[status]);
+    daily.push(description);
+    rib+='<i class="'+status+(i===S.D?' cur':'')+'" title="'+esc(description)+'"></i>';
+  }
   const inTrip=S.trip.includes(id),m=S.marks.filter(x=>x.fid===id&&x.i<=S.D).sort((a,b)=>b.i-a.i)[0];
   const ph=phaseAt(f,S.D);
-  return '<button type="button" class="qrow '+e.status+'" data-field="'+id+'" aria-current="'+(S.sel===id)+'" aria-label="'+id+', '+LABEL[e.status]+', '+esc(w.lbl+' '+w.main)+'">'+
+  return '<button type="button" class="qrow '+e.status+'" data-field="'+id+'" aria-current="'+(S.sel===id)+'" aria-label="'+id+', '+LABEL[e.status]+', '+esc(w.lbl+' '+w.main)+'" aria-description="'+esc('Статусы за 14 дней. '+daily.join('. '))+'">'+
     '<span class="id">'+id+'</span>'+
     '<span class="cp"><b>'+cap(f.crop)+'</b><span>'+(ph||(f.crop==='кукуруза'?'всходы':'фаза не указана'))+' · '+f.ha+' га'+(f.sensor?' · узел':'')+'</span></span>'+
     '<span class="ribbon" aria-hidden="true">'+rib+'</span>'+
-    '<span class="due"><span>'+w.lbl+'</span><b>'+w.main+'</b></span>'+
+    '<span class="due'+(w.lbl==='Срок прошёл'?' overdue':'')+'"><span>'+w.lbl+'</span><b>'+w.main+'</b></span>'+
     '<span class="flags">'+(plannedFor(id).length?'<span title="Обработка запланирована '+fmt(plannedFor(id)[0].plan)+'" data-style="color:var(--green-press)">'+icon('spray')+'</span>':'')+(inTrip?'<span title="В выезде">'+icon('route')+'</span>':'')+(m&&S.D-m.i<=7?'<span title="Осмотрено '+fmt(m.i)+'" data-style="color:var(--'+(m.result==='focus'?'red':'green')+')">'+icon(m.result==='focus'?'spot':'check')+'</span>':'')+'</span>'+
   '</button>';
 }
@@ -757,20 +1137,124 @@ const AUTOS=[
   ['snapshot','Новый чистый снимок','Когда Sentinel-2 прошёл с облачностью ≤ 20 % и NDVI поля отстал от хозяйства.'],
   ['trip','Выезд собирается сам','Каждое утро в выезд попадают поля «Риск» и «Проверить» по пути. Вы только подтверждаете.']
 ];
+const farmSeasons={weather:null,rotation:null,materials:null,state:location.protocol==='file:'?'local':'idle',day:'',year:'2026'};
+const farmDate=iso=>esc(iso.split('-').reverse().join('.'));
+const farmNumber=new Intl.NumberFormat('ru-RU',{maximumFractionDigits:3});
+const farmValue=value=>value==null||value===''?'—':typeof value==='number'?farmNumber.format(value):esc(value);
+
+function farmWeatherDay(){
+  const {weather,day}=farmSeasons;
+  const row=weather.rows.find(row=>row[0]===day);
+  if(!row)return '<p class="hint">За эту дату данных нет.</p>';
+  return '<dl class="farm-weather-values">'+weather.columns.slice(1).map((column,i)=>
+    '<div><dt>'+esc(column)+'</dt><dd>'+farmValue(row[i+1])+'</dd></div>').join('')+'</dl>';
+}
+
+function farmRotationTable(){
+  const {rotation,year}=farmSeasons;
+  const fields=rotation[year]||[];
+  const yields=fields.filter(field=>field.yield_centners_ha!=null&&field.yield_centners_ha!=='').length;
+  return '<p class="hint">Участков с указанной культурой: '+fields.length+' · с урожайностью: '+yields+'</p>'+
+    '<div class="farm-rotation-scroll" tabindex="0" role="region" aria-label="Таблица севооборота '+year+'"><table class="farm-rotation">'+
+    '<thead><tr><th scope="col">Поле</th><th scope="col">Площадь, га</th><th scope="col">Культура</th><th scope="col">Сорт / гибрид</th><th scope="col">Урожайность, ц/га</th></tr></thead><tbody>'+
+    fields.map(field=>'<tr><th scope="row">'+esc(field.field)+'</th><td>'+farmValue(field.area_ha)+'</td><td>'+esc(field.crop)+'</td><td>'+farmValue(field.variety)+'</td><td>'+farmValue(field.yield_centners_ha)+'</td></tr>').join('')+
+    '</tbody></table></div>';
+}
+
+function farmSeasonsHTML(){
+  const {weather,rotation,state,day,year}=farmSeasons;
+  if(state==='local')return '';
+  if(!weather&&!rotation){
+    const message=state==='loading'?'Загружаем данные хозяйства…':state==='error'?'Не удалось загрузить данные хозяйства. Обновите страницу при наличии связи.':'Выгрузка хозяйства ещё не загружена.';
+    return '<div class="card block"><p class="hint" role="status">'+message+'</p></div>';
+  }
+  if(S.view==='data')return '<section class="card block farm-seasons" aria-labelledby="h-farm-weather"><h2 id="h-farm-weather">Погода хозяйства</h2>'+
+    (weather?'<p class="hint">Суточный архив АгроМон · '+farmDate(weather.first_date)+' — '+farmDate(weather.last_date)+'</p>'+
+      '<div class="farm-data-control"><label for="farm-weather-day">Дата</label><input type="date" id="farm-weather-day" min="'+esc(weather.first_date)+'" max="'+esc(weather.last_date)+'" value="'+esc(day)+'"></div>'+
+      '<div id="farm-weather-values" aria-live="polite">'+farmWeatherDay()+'</div>':'<p class="hint">Архив погоды не загружен.</p>')+'</section>';
+  return '<section class="card block farm-seasons" aria-labelledby="h-farm-rotation"><h2 id="h-farm-rotation">Севооборот</h2>'+
+    (rotation?'<p class="hint">Номера полей из выгрузки АгроМон. Участки с одним номером показаны отдельными строками.</p><div class="farm-data-control"><label for="farm-rotation-year">Сезон</label><select id="farm-rotation-year">'+
+      Object.keys(rotation).sort().map(key=>'<option'+(key===year?' selected':'')+'>'+esc(key)+'</option>').join('')+'</select></div>'+
+      '<div id="farm-rotation-values">'+farmRotationTable()+'</div>':'<p class="hint">Севооборот не загружен.</p>')+'</section>';
+}
+
+const farmArchive={state:'idle',fields:[]};
+async function loadFarmArchive(){
+  if(['ready','loading'].includes(farmArchive.state))return;
+  farmArchive.state='loading';
+  try{
+    const response=await fetch('/api/scouting/field-context-index');
+    if(!response.ok)throw new Error();
+    const fields=await response.json();
+    if(!Array.isArray(fields))throw new Error();
+    farmArchive.fields=fields;
+    farmArchive.state='ready';
+  }catch{farmArchive.state='error';}
+  if(S.view==='season'&&!S.demo)render();
+}
+function viewFarmSeason(){
+  const entries=farmArchive.fields;
+  let list='<p role="status">Загружаем карточки полей…</p>';
+  if(farmArchive.state==='error')list='<p role="status">Не удалось загрузить список полей.</p><button type="button" class="btn btn-secondary" data-act="retry-archive">Повторить</button>';
+  if(farmArchive.state==='ready')list=entries.length?'<ul class="archive-fields">'+entries.map(field=>
+    '<li><a href="/scouting#map?area='+encodeURIComponent(field.fid)+'&amp;card=season"><strong>Поле №'+esc(field.field_number)+'</strong><span>'+esc(field.crop)+'</span><small>'+esc(field.season)+' · '+esc(field.fid)+' →</small></a></li>'
+  ).join('')+'</ul>':'<p>В загруженном архиве пока нет полей с подтверждённым сопоставлением.</p>';
+  return '<section class="view farm-overview"><div class="head"><h1>Сезоны хозяйства</h1></div>'+field20Entry()+'<section class="card block"><h2>Работы и снимки Sentinel-2</h2><p class="hint">Выберите поле, затем работу в его журнале, чтобы сравнить съёмки до и после.</p>'+list+'</section>'+farmSeasonsHTML()+'</section>';
+}
+function viewFarmSources(){
+  const crops=farmSeasons.materials?.crops||[];
+  const materials=crops.length?'<section class="card block farm-seasons"><h2>Использование материалов · 2025</h2>'+
+    '<p class="hint">Сводка АгроМон по культурам. В таблице нет дат обработок отдельных участков.</p>'+
+    '<div class="farm-rotation-scroll" tabindex="0" role="region" aria-label="Сводка использования материалов за 2025 год"><table class="farm-rotation">'+
+    '<thead><tr><th scope="col">Культура</th><th scope="col">Площадь, га</th><th scope="col">Участков</th><th scope="col">Участки с записями об опрыскивании, %</th></tr></thead><tbody>'+
+    crops.map(row=>'<tr><th scope="row">'+esc(row.crop)+'</th><td>'+farmValue(row.area_ha)+'</td><td>'+farmValue(row.fields)+
+      '</td><td>'+farmValue(row.spraying_pct)+'</td></tr>').join('')+'</tbody></table></div></section>':'';
+  return '<section class="view"><div class="head"><h1>Данные хозяйства</h1></div>'+farmSeasonsHTML()+
+    materials+
+    '<section class="card block"><h2>Полевой учёт</h2><p>Загрузите таблицу культур, фаз и обработок. Строки можно проверить перед сохранением в журнал.</p><div><a class="btn btn-secondary" href="/scouting#today?import=records">Загрузить выгрузку учёта</a></div></section>'+
+    '<section class="card block"><h2>Учебный сезон 2024</h2><p>Пример для знакомства с очередью, планированием обработок и осмотрами. Учебные записи хранятся в этом браузере.</p><div><button type="button" class="btn btn-ghost" data-nav="example">Открыть учебный пример</button></div></section></section>';
+}
+
+function bindFarmSeasons(){
+  document.getElementById('farm-weather-day')?.addEventListener('change',event=>{
+    farmSeasons.day=event.target.value;
+    document.getElementById('farm-weather-values').innerHTML=farmWeatherDay();
+  });
+  document.getElementById('farm-rotation-year')?.addEventListener('change',event=>{
+    farmSeasons.year=event.target.value;
+    document.getElementById('farm-rotation-values').innerHTML=farmRotationTable();
+  });
+}
+
+async function loadFarmSeasons(){
+  if(farmSeasons.state!=='idle')return;
+  farmSeasons.state='loading';
+  try{
+    const response=await fetch('/api/workstation/farm-seasons');
+    if(!response.ok)throw new Error('Farm data request failed');
+    const {weather,rotation,materials}=await response.json();
+    Object.assign(farmSeasons,{weather,rotation,materials,state:'ready',day:weather?.last_date||''});
+  }catch{
+    farmSeasons.state='error';
+  }
+  if(!S.demo&&(S.view==='data'||S.view==='season'))render();
+  else if(farmSeasons.weather)renderFreshness();
+}
+
 function viewData(){
   const ri=S.imported,span=(a,b,cls)=>'<i class="'+(cls||'')+'" data-style="left:'+(a/SEASON*100).toFixed(2)+'%;width:'+((b-a+1)/SEASON*100).toFixed(2)+'%"></i>';
   const result=ri?'<div class="card block"><h3>Проверка «'+esc(ri.name)+'» до сохранения</h3><div>'+
     '<div class="check-row"><span class="ok">'+ri.res.ok+' '+plural(ri.res.ok,'строка готова','строки готовы','строк готовы')+'</span><span>'+Object.entries(ri.res.kinds).map(([k,v])=>k+': '+v).join(' · ')+'</span></div>'+
     ri.res.errors.map(e=>'<div class="check-row"><span class="bad">Строка '+e.row+'</span><span>'+e.msg+'</span></div>').join('')+'</div>'+
     '<div data-style="display:flex;gap:8px;flex-wrap:wrap"><button type="button" class="btn btn-primary" data-act="commit"'+(ri.res.ok?'':' disabled')+'>Сохранить '+ri.res.ok+' '+plural(ri.res.ok,'строку','строки','строк')+(ri.res.errors.length?' без ошибочных':'')+'</button><button type="button" class="btn btn-ghost" data-act="clear-import">Отменить</button></div></div>':'';
-  return '<section class="view" aria-labelledby="h-d"><div class="head"><div><div class="eyebrow">Источники и автоматизация</div><h1 id="h-d">Данные хозяйства</h1><p class="lede">Что есть по датам, загрузка учёта и правила, по которым AgroPulse напоминает сам.</p></div></div>'+
-  '<div class="card block"><h3>Покрытие сезона</h3><div class="cov">'+
+  return '<section class="view" aria-labelledby="h-d"><div class="head"><div><h1 id="h-d">Данные учебного примера</h1></div></div>'+
+  '<div class="card block"><h3>Покрытие демонстрационного сезона 2024</h3><div class="cov">'+
     '<b>Погода ERA5</b><span class="lane">'+span(0,DATA_END)+'</span>'+
     '<b>Узел R07</b><span class="lane">'+span(NODE.from,DATA_END)+NODE.gaps.map(g=>span(g,g,'gap')).join('')+'</span>'+
     '<b>Sentinel-2</b><span class="lane">'+SAT.map(s=>span(s.i,s.i,s.cloud<=20?'':'c')).join('')+'</span>'+
     '<b>Обработки</b><span class="lane">'+Array.from(new Set(FIELDS.flatMap(f=>f.treat))).map(t=>span(t,t)).join('')+'</span>'+
     '<span></span><span class="ticks"><span>1 апр</span><span>15 апр</span><span>1 мая</span><span>15 мая</span><span>31 мая</span></span></div>'+
-    '<p class="hint">ERA5 в примере — по '+fmt(DATA_END)+'. В реальной работе реанализ приходит с задержкой около 5 суток: утренняя очередь опирается на погоду, известную к этому дню. Красный — узел не передавал данные, серый — снимок закрыт облаками.</p></div>'+
+    '<p class="hint">ERA5 в примере — по '+fmt(DATA_END)+'. В реальной работе реанализ приходит с задержкой около 5 суток: утренняя очередь опирается на погоду, известную к этому дню. Красный — узел не передавал данные, серый — снимок закрыт облаками.</p><div><button type="button" class="btn btn-secondary" data-nav="example">Открыть пример 2024</button></div></div>'+
   '<div class="two"><div data-style="display:grid;gap:16px;min-width:0"><div class="card block"><h3>Загрузить выгрузку учёта</h3>'+
     '<label class="drop" id="drop" for="csv">'+icon('upload')+'<b>Перетащите CSV или выберите файл</b><p>Фазы, обработки и прошлые очаги. Разделитель — точка с запятой, даты ГГГГ-ММ-ДД. Строки проверяются до сохранения.</p><input id="csv" type="file" accept=".csv,text/csv" class="sr"></label>'+
     '<div data-style="display:flex;gap:8px;flex-wrap:wrap"><button type="button" class="btn btn-secondary" data-act="sample">Проверить пример с ошибками</button><button type="button" class="btn btn-ghost" data-act="copy-header">'+icon('copy')+'Заголовок шаблона</button></div></div>'+result+'</div>'+
@@ -834,11 +1318,11 @@ function planHTML(id){
   '<div class="dr-foot"><button type="button" class="btn btn-primary" data-act="save-plan" data-field="'+id+'">'+icon('spray')+'Запланировать</button><button type="button" class="btn btn-ghost" data-act="close">Отмена</button></div>';
 }
 function newDraft(id){const f=fieldById(id),w=sprayWindows()[0];return {result:null,obj:(OBJECTS[f.crop]||OBJECTS['озимая пшеница'])[0],tier:'флаговый',ctier:'флаговый и F-1',inc:10,sev:5,decision:'наблюдать',product:PRODUCTS[0],rate:'0,5 л/га',plan:w?w.i:TODAY+1,phaseObs:phaseAt(f,Math.min(S.D,TODAY))||'кущение',cond:'хорошее',text:'',date:Math.min(S.D,TODAY)};}
-function openPlan(id){if(!fieldById(id)||st(id)==='none')return;S.sel=id;if(S.view==='today'||S.view==='map')render({resetField:true});if(!S.draft[id])S.draft[id]=newDraft(id);openDrawer(planHTML(id),'plan:'+id);}
+function openPlan(id){if(!fieldById(id)||st(id)==='none')return;S.sel=id;if(isExample()||S.view==='map')render({resetField:true});if(!S.draft[id])S.draft[id]=newDraft(id);openDrawer(planHTML(id),'plan:'+id);}
 function addTask(id,d,src){const t={id:Date.now()+Math.floor(Math.random()*1000),fid:id,product:d.product,rate:d.rate,plan:d.plan,status:'plan',src};S.tasks.push(t);return t;}
 function openInspect(id,preset){
   if(!fieldById(id)||st(id)==='none')return;
-  S.sel=id;if(S.view==='today'||S.view==='map')render({resetField:true});
+  S.sel=id;if(isExample()||S.view==='map')render({resetField:true});
   const d=S.draft[id]||(S.draft[id]=newDraft(id));
   if(preset)d.result=preset;
   openDrawer(inspectHTML(id),'inspect:'+id);
@@ -853,9 +1337,10 @@ function briefText(){
       (S.tasks.some(t=>t.status==='plan')?'\nОбработки: '+S.tasks.filter(t=>t.status==='plan').map(t=>t.fid+' '+fmtS(t.plan)).join(', ')+'.':''):'')+
     '\nДанные: ERA5 по '+fmt(DATA_END)+', чистый снимок '+(lc?fmt(lc.i):'—')+', узел R07 на связи.\nСтатус — «осмотреть первым», не диагноз.';
 }
-function openBrief(){openDrawer('<div class="dr-head"><div data-style="flex:1"><div class="eyebrow">Автоматизация · утро</div><h2 id="dr-title">Сводка на '+fmt(S.D)+'</h2></div><button type="button" class="icon-btn" data-act="close" aria-label="Закрыть">'+icon('x')+'</button></div><div class="dr-body"><p class="hint">Такой текст AgroPulse отправит в 6:30, если включить «Утреннюю сводку» в разделе «Данные». Скопируйте его в Telegram или почту.</p><div class="brief">'+esc(briefText())+'</div></div><div class="dr-foot"><button type="button" class="btn btn-primary" data-act="copy-brief">'+icon('copy')+'Скопировать</button><button type="button" class="btn btn-ghost" data-act="close">Закрыть</button></div>','brief');}
+function openBrief(){openDrawer('<div class="dr-head"><div data-style="flex:1"><div class="eyebrow">Учебный сезон 2024</div><h2 id="dr-title">Сводка на '+fmt(S.D)+'</h2></div><button type="button" class="icon-btn" data-act="close" aria-label="Закрыть">'+icon('x')+'</button></div><div class="dr-body"><p class="hint">Сводку можно скопировать и отправить вручную.</p><div class="brief">'+esc(briefText())+'</div></div><div class="dr-foot"><button type="button" class="btn btn-primary" data-act="copy-brief">'+icon('copy')+'Скопировать</button><button type="button" class="btn btn-ghost" data-act="close">Закрыть</button></div>','brief');}
 function openKeys(){openDrawer('<div class="dr-head"><h2 id="dr-title" data-style="flex:1">Клавиши</h2><button type="button" class="icon-btn" data-act="close" aria-label="Закрыть">'+icon('x')+'</button></div><div class="dr-body"><dl class="kv">'+
-  [['Ctrl K или /','поле, дата или команда'],['J / K','следующее / предыдущее поле'],['I','отметить осмотр'],['← / →','день назад / вперёд'],['Shift + ← / →','неделя'],['T','вернуться к '+fmt(TODAY)],['P','проиграть сезон'],['1–6','разделы'],['?','эта справка'],['Esc','закрыть']].map(([k,v])=>'<dt><kbd>'+k+'</kbd></dt><dd>'+v+'</dd>').join('')+'</dl></div>','keys');}
+  (S.demo?[['Ctrl K или /','поле, дата или команда'],['J / K','следующее / предыдущее поле'],['I','отметить осмотр'],['← / →','день назад / вперёд'],['Shift + ← / →','неделя'],['T','вернуться к '+fmt(TODAY)],['P','проиграть сезон'],['1–6','разделы']]:
+    [['Ctrl K или /','найти поле или раздел'],['1–7','разделы']]).concat([['?','эта справка'],['Esc','закрыть']]).map(([k,v])=>'<dt><kbd>'+k+'</kbd></dt><dd>'+v+'</dd>').join('')+'</dl></div>','keys');}
 
 /* ═════════ Command palette ═════════ */
 const $pal=document.getElementById('pal'),$pq=document.getElementById('pal-q'),$pl=document.getElementById('pal-list');
@@ -863,25 +1348,37 @@ let palItems=[],palIdx=0;
 function parseDate(q){const m=q.match(/(\d{1,2})\s*(?:[.\/-]\s*0?([45])\b|\s*(апр|ма[яй]))/i);if(!m)return null;const mm=m[2]?+m[2]:/апр/i.test(m[3])?4:5;const i=ix(mm,+m[1]);return i>=MIN_D&&i<=DATA_END?i:-1;}
 function palCommands(q){
   const out=[],ql=q.trim().toLowerCase();
+  if(!S.demo){
+    const number=ql.match(/^(?:поле\s*)?№?\s*(\d+)$/);
+    const fields=(farmToday.data?.fields||[]).filter(field=>number?String(field.field)===number[1]:
+      ql&&[field.crop,field.fid,field.sensor_fid].some(value=>value&&value.toLowerCase().includes(ql)));
+    return fields.map(field=>({sec:'Поля хозяйства',t:'Поле №'+field.field+' · '+field.crop,k:farmValue(field.area_ha)+' га',run:()=>{
+      farmToday.parcel=parcelKey(field);
+      go('today',false);
+      revealFarmParcel(true);
+    }})).concat(VIEWS.filter(view=>!ql||view.label.toLowerCase().includes(ql)).map(view=>({
+      sec:'Разделы',t:view.label,k:'Открыть',run:()=>go(view.id,false)
+    })));
+  }
   const fm=ql.match(/^r?\s?(\d{1,2})(?![\d.\/-]|\s*(?:апр|ма))/);
   const fid=fm?'R'+String(+fm[1]).padStart(2,'0'):null;
   if(fid&&fieldById(fid)){
-    if(/чист/.test(ql))out.push({sec:'Поле',t:fid+': отметить «Чисто»',k:'осмотр',run:()=>{if(S.view!=='today')go('today');openInspect(fid,'clean');}});
-    if(/очаг|наш/.test(ql))out.push({sec:'Поле',t:fid+': отметить «Нашёл очаг»',k:'осмотр',run:()=>{if(S.view!=='today')go('today');openInspect(fid,'focus');}});
-    out.push({sec:'Поле',t:'Открыть '+fid+' — '+cap(fieldById(fid).crop),k:LABEL[st(fid)],run:()=>{if(S.view!=='today')go('today');selectField(fid,true);}});
+    if(/чист/.test(ql))out.push({sec:'Поле',t:fid+': отметить «Чисто»',k:'осмотр',run:()=>{openExample();openInspect(fid,'clean');}});
+    if(/очаг|наш/.test(ql))out.push({sec:'Поле',t:fid+': отметить «Нашёл очаг»',k:'осмотр',run:()=>{openExample();openInspect(fid,'focus');}});
+    out.push({sec:'Поле',t:'Открыть '+fid+' — '+cap(fieldById(fid).crop),k:LABEL[st(fid)],run:()=>{openExample();selectField(fid,true);}});
     out.push({sec:'Поле',t:fid+(S.trip.includes(fid)?': убрать из выезда':': в выезд'),k:'выезд',run:()=>toggleTrip(fid)});
     out.push({sec:'Поле',t:fid+' на карте',k:'карта',run:()=>{S.sel=fid;go('map');}});
   }
   const di=parseDate(ql);
-  if(di!=null)out.push(di<0?{sec:'Дата',t:'На эту дату расчёта нет',k:'есть '+fmtS(MIN_D)+' – '+fmtS(DATA_END),run:()=>{}}:{sec:'Дата',t:'Перейти к '+fmt(di),k:'пересчёт',run:()=>{if(S.view!=='today'&&S.view!=='map')go('today');setDate(di);}});
-  if(!ql)sortedIds(S.D).slice(0,4).forEach(id=>out.push({sec:'Первые в очереди',t:id+' — '+cap(fieldById(id).crop),k:LABEL[st(id)],run:()=>{if(S.view!=='today')go('today');selectField(id,true);}}));
+  if(di!=null)out.push(di<0?{sec:'Дата',t:'На эту дату расчёта нет',k:'есть '+fmtS(MIN_D)+' – '+fmtS(DATA_END),run:()=>{}}:{sec:'Дата',t:'Перейти к '+fmt(di),k:'пересчёт',run:()=>{if(S.view!=='map')openExample();setDate(di);}});
+  if(!ql)sortedIds(S.D).slice(0,4).forEach(id=>out.push({sec:'Первые в очереди',t:id+' — '+cap(fieldById(id).crop),k:LABEL[st(id)],run:()=>{openExample();selectField(id,true);}}));
   const acts=[
     ['Собрать выезд автоматически','выезд',()=>{S.trip=autoTrip();persist();go('trips');toast('Выезд собран: '+S.trip.join(' → ')+'.');},'риск выезд собрать маршрут авто'],
     ['Утренняя сводка','сводка',openBrief,'сводка бриф утро telegram'],
     ['Вернуться к '+fmt(TODAY),'дата',()=>setDate(TODAY),'сегодня дата вернуться'],
-    ['Проиграть сезон','шкала',()=>{if(S.view!=='today'&&S.view!=='map')go('today');togglePlay();},'сезон проиграть анимация'],
+    ['Проиграть сезон','шкала',()=>{if(S.view!=='map')openExample();togglePlay();},'сезон проиграть анимация'],
     ['Клавиши','справка',openKeys,'клавиши горячие помощь справка']
-  ].concat(VIEWS.map(v=>['Раздел «'+v.label+'»','раздел',()=>go(v.id),v.label.toLowerCase()+' раздел']));
+  ].concat(VIEWS.filter(v=>v.id!=='sensors').map(v=>['Раздел «'+v.label+'»','раздел',()=>go(v.id),v.label.toLowerCase()+' раздел']));
   if(!fid||!fieldById(fid))acts.forEach(([t,k,run,kw])=>{if(!ql||kw.includes(ql)||t.toLowerCase().includes(ql)||ql.split(/\s+/).some(w=>w.length>2&&kw.includes(w)))out.push({sec:'Команды',t,k,run});});
   return out;
 }
@@ -889,10 +1386,10 @@ function renderPal(){
   palItems=palCommands($pq.value);palIdx=Math.min(palIdx,Math.max(0,palItems.length-1));
   let sec='',h='';
   palItems.forEach((it,i)=>{if(it.sec!==sec){sec=it.sec;h+='<div class="pal-sec">'+sec+'</div>';}h+='<button type="button" class="pal-item" role="option" data-pi="'+i+'" aria-selected="'+(i===palIdx)+'">'+esc(it.t)+'<small>'+esc(it.k)+'</small></button>';});
-  $pl.innerHTML=h||'<div class="empty">Ничего не нашлось. Попробуйте «R11», «12 мая» или «сводка».</div>';
+  $pl.innerHTML=h||'<div class="empty">'+(S.demo?'Ничего не нашлось. Попробуйте «R11», «12 мая» или «сводка».':'Нет совпадений. Введите номер поля, культуру или название раздела.')+'</div>';
   const a=$pl.querySelector('[aria-selected="true"]');if(a)a.scrollIntoView({block:'nearest'});
 }
-function openPal(){if(!drawerFor){const a=document.activeElement;lastFocus=a&&!a.closest('#pal')?a:null;}$pal.classList.add('on');$scrim.classList.add('on');$pq.value='';palIdx=0;renderPal();$pq.focus();}
+function openPal(){if(!drawerFor){const a=document.activeElement;lastFocus=a&&!a.closest('#pal')?a:null;}$pal.classList.add('on');$scrim.classList.add('on');$pq.value='';$pq.placeholder=S.demo?'R11 · 12 мая · выезд':'Номер поля, культура или раздел';palIdx=0;renderPal();$pq.focus();}
 function closePal(restore){$pal.classList.remove('on');if(!drawerFor)$scrim.classList.remove('on');if(restore!==false&&!drawerFor&&lastFocus&&document.body.contains(lastFocus))lastFocus.focus({preventScroll:true});}
 function runPal(i){const it=palItems[i];if(!it)return;closePal(false);$pq.blur();it.run();}
 $pq.addEventListener('input',()=>{palIdx=0;renderPal();});
@@ -942,7 +1439,7 @@ function saveMark(id){
   S.marks.push(m);const wasDone=S.done.includes(id);if(S.trip.includes(id)&&!wasDone)S.done.push(id);
   delete S.draft[id];bump();persist();closeDrawer();
   const after=st(id,TODAY);
-  const next=S.view==='today'?sortedIds(S.D).find(x=>x!==id&&['risk','check'].includes(st(x))&&!S.marks.some(k=>k.fid===x&&S.D-k.i<=7&&k.i<=S.D)):null;
+  const next=isExample()?sortedIds(S.D).find(x=>x!==id&&['risk','check'].includes(st(x))&&!S.marks.some(k=>k.fid===x&&S.D-k.i<=7&&k.i<=S.D)):null;
   if(next)S.sel=next;
   render({flip:true,resetField:true,reveal:true});
   toast('Отметка '+id+' сохранена'+(task?' · обработка '+fmtS(task.plan):'')+(after!==before?' · статус: '+LABEL[after]:'')+(next?' · дальше '+next:'')+'.',()=>{
@@ -991,8 +1488,13 @@ function refreshDrawer(focusSel){const id=drawerField();if(!id)return;$dr.innerH
 document.addEventListener('click',e=>{
   const t=e.target.closest('button,[data-field],[data-nav],[data-cell],a');if(!t||t.closest('#pal'))return;
   const ds=t.dataset;
-  if(ds.nav){go(ds.nav);return;}
-  if(ds.cell){const [id,i]=ds.cell.split('|');S.D=+i;S.filter='all';go('today');selectField(id);return;}
+  if(ds.trainingSection && isTrainingMorning()){
+    const section=document.getElementById(ds.trainingSection);
+    if(section){section.tabIndex=-1;section.focus({preventScroll:true});section.scrollIntoView({block:'start'});}
+    return;
+  }
+  if(ds.nav){e.preventDefault();go(ds.nav);return;}
+  if(ds.cell){const [id,i]=ds.cell.split('|');S.D=+i;S.filter='all';openExample();selectField(id);return;}
   if(ds.filter){S.filter=ds.filter;const vis=sortedIds(S.D).filter(id=>S.filter==='all'||st(id)===S.filter);if(vis.length&&!vis.includes(S.sel))S.sel=vis[0];render({resetField:true});return;}
   if(ds.grp){S.collapsed[ds.grp]=!S.collapsed[ds.grp];persist();render();return;}
   if(ds.tab){S.tab=ds.tab;render({resetField:true});return;}
@@ -1015,9 +1517,53 @@ document.addEventListener('click',e=>{
     case 'play':togglePlay();break;
     case 'inspect':openInspect(ds.field||S.sel);break;
     case 'field-journal':openFieldJournal(ds.field);break;
+    case 'refresh-farm-today':loadFarmToday();break;
+    case 'show-parcels':{
+      const group=document.getElementById('parcels-'+ds.status);
+      group.open=true;
+      group.querySelector('summary').focus();
+      break;
+    }
+    case 'retry-archive':loadFarmArchive();break;
+    case 'open-sensors':
+      Object.assign(sensorDesk,{fid:ds.field,error:false,pilotDate:farmToday.data?.date||null,linkedZone:null});
+      go('sensors');
+      break;
+    case 'farm-zone-open':
+    case 'farm-zone-journal':{
+      const zone=farmToday.data?.microzone_recommendations?.find(item=>item.id===ds.site);
+      if(!zone)break;
+      if(a==='farm-zone-open'){
+        Object.assign(sensorDesk,{fid:zone.fid,error:false,pilotDate:farmToday.data.date,linkedZone:zone.id});
+        go('sensors');
+      }else openFieldJournal(zone.fid,{...zone,signal_date:farmToday.data.date});
+      break;
+    }
+    case 'sensor-refresh':sensorDesk.error=false;loadSensorDesk();break;
+    case 'sensor-pilot':{
+      const target=document.getElementById('microzone-pilot');
+      target?.focus({preventScroll:true});
+      target?.scrollIntoView({block:'start'});
+      break;
+    }
+    case 'sensor-site':selectSensorSite(ds.site);break;
+    case 'sensor-task':{
+      const site=sensorDesk.data?.sites.find(point=>point.id===ds.site);
+      if(site)openFieldJournal(sensorDesk.fid,site);
+      break;
+    }
+    case 'sensor-open-task':
+    case 'sensor-open-visit':{
+      const site=sensorDesk.data?.sites.find(point=>point.id===ds.site);
+      const record=a==='sensor-open-visit'?site?.inspection?.visit:
+        site?.pendingTaskId?{task_id:site.pendingTaskId}:null;
+      if(record)openFieldJournal(sensorDesk.fid,null,record);
+      break;
+    }
+    case 'farm-chart-date':farmToday.date=ds.date;go('today');break;
     case 'toggle-trip':toggleTrip(ds.field);break;
     case 'open-map':S.sel=ds.field;go('map');break;
-    case 'open-today':S.filter='all';go('today');selectField(ds.field,true);break;
+    case 'open-today':S.filter='all';openExample();selectField(ds.field,true);break;
     case 'trip-auto':{const b=S.trip.slice();S.trip=autoTrip();persist();render();toast(S.trip.length?'Выезд: '+S.trip.join(' → ')+' · '+num(routeStats(S.trip).km,1)+' км.':'Полей «Риск» и «Проверить» нет — выезд пуст.',()=>{S.trip=b;persist();render();});break;}
     case 'zoom':S.mapZoom=ds.field;render();break;
     case 'brief':openBrief();break;
@@ -1049,9 +1595,10 @@ document.addEventListener('input',e=>{
   else if(k==='date'){const i=ixISO(el.value);if(!isNaN(i))d.date=Math.max(MIN_D,Math.min(TODAY,i));}
   else d[k]=el.value;
 });
-document.addEventListener('change',e=>{const el=e.target;if(el.id==='mpf'){render();return;}if(el.dataset&&el.dataset.tdate){const t=S.tasks.find(x=>x.id===+el.dataset.tdate),i=ixISO(el.value);if(t&&!isNaN(i)){t.plan=Math.max(TODAY,Math.min(TODAY+14,i));persist();bump();render();toast('Обработка '+t.fid+' перенесена на '+fmt(t.plan)+'.');}return;}const id=drawerField();if(!id||!el.dataset)return;const k=el.dataset.d;if(k==='obj'||k==='product'){S.draft[id][k]=el.value;}else if(k==='phaseObs'||k==='date'){if(k==='phaseObs')S.draft[id].phaseObs=el.value;refreshDrawer('#'+el.id);}});
+document.addEventListener('change',e=>{const el=e.target;if(el.id==='farm-today-date'){if(el.checkValidity()){farmToday.date=el.value;go('today');}else el.reportValidity();return;}if(el.id==='mpf'){render();return;}if(el.dataset&&el.dataset.tdate){const t=S.tasks.find(x=>x.id===+el.dataset.tdate),i=ixISO(el.value);if(t&&!isNaN(i)){t.plan=Math.max(TODAY,Math.min(TODAY+14,i));persist();bump();render();toast('Обработка '+t.fid+' перенесена на '+fmt(t.plan)+'.');}return;}const id=drawerField();if(!id||!el.dataset)return;const k=el.dataset.d;if(k==='obj'||k==='product'){S.draft[id][k]=el.value;}else if(k==='phaseObs'||k==='date'){if(k==='phaseObs')S.draft[id].phaseObs=el.value;refreshDrawer('#'+el.id);}});
 $scrim.addEventListener('click',()=>{if($pal.classList.contains('on'))closePal();else closeDrawer();});
 document.getElementById('open-pal').addEventListener('click',openPal);
+document.getElementById('leave-example').addEventListener('click',()=>go('today',false));
 
 /* timeline: click or drag to change the date, hover for the day's details */
 let dragging=false,raf=0;
@@ -1073,6 +1620,7 @@ document.addEventListener('pointercancel',()=>{dragging=false;});
 document.addEventListener('mouseover',e=>{const li=e.target.closest&&e.target.closest('.reasons li[data-day]');const d=li?+li.dataset.day:null;if(d!==S.hlDay){S.hlDay=d;drawTimeline();document.querySelectorAll('.chart .bar').forEach(b=>b.classList.toggle('hl',d!=null&&+b.dataset.day===d));}});
 
 document.addEventListener('keydown',e=>{
+  if(isTrainingMorning())return;
   const tag=(e.target.tagName||'').toLowerCase(),typing=/input|textarea|select/.test(tag);
   if((e.ctrlKey||e.metaKey)&&e.key.toLowerCase()==='k'){e.preventDefault();$pal.classList.contains('on')?closePal():openPal();return;}
   if(e.key==='Escape'){if($pal.classList.contains('on')){e.preventDefault();closePal();}else if(drawerFor){e.preventDefault();closeDrawer();}else if(S.playing){stopPlay();render();}return;}
@@ -1082,14 +1630,14 @@ document.addEventListener('keydown',e=>{
   const k=e.key;
   if(k==='/'){e.preventDefault();openPal();return;}
   if(k==='?'){e.preventDefault();openKeys();return;}
-  if(/^[1-6]$/.test(k)){go(VIEWS[+k-1].id);return;}
-  if(S.view==='today'||S.view==='map'){
+  if(/^[1-7]$/.test(k)){const view=VIEWS[+k-1].id;if(!S.demo||view!=='sensors')go(view);return;}
+  if(isExample()||S.view==='map'){
     if(k==='ArrowLeft'||k==='ArrowRight'){if(e.target.closest&&e.target.closest('[role=tablist],.seg,input'))return;e.preventDefault();stopPlay();setDate(S.D+(k==='ArrowLeft'?-1:1)*(e.shiftKey?7:1));return;}
     if(k==='t'||k==='T'||k==='е'||k==='Е'){stopPlay();setDate(TODAY);return;}
     if(k==='p'||k==='P'||k==='з'||k==='З'){togglePlay();return;}
     if(S.view==='map'&&(k==='Enter'||k===' ')&&e.target.tagName&&e.target.tagName.toLowerCase()==='polygon'){e.preventDefault();S.sel=e.target.dataset.field;render({resetField:true});return;}
   }
-  if(S.view==='today'){
+  if(isExample()){
     const onRow=e.target.classList&&e.target.classList.contains('qrow');
     if(k==='j'||k==='о'||(k==='ArrowDown'&&onRow)){e.preventDefault();nextField(1);return;}
     if(k==='k'||k==='л'||(k==='ArrowUp'&&onRow)){e.preventDefault();nextField(-1);return;}
@@ -1097,7 +1645,56 @@ document.addEventListener('keydown',e=>{
   }
 });
 let rsz;window.addEventListener('resize',()=>{clearTimeout(rsz);rsz=setTimeout(()=>{drawTimeline();fitSticky();},80);});
-function fromHash(){const h=location.hash.slice(1);S.view=VIEWS.some(v=>v.id===h)?h:'today';render();}
+function isExample(){return S.view==='example'||(S.view==='today'&&location.protocol==='file:');}
+function openExample(){if(!isExample())go(location.protocol==='file:'?'today':'example');}
+function fromHash(){
+  const [route,query]=location.hash.slice(1).split('?');
+  S.demo=location.protocol==='file:'||route==='example'||route.startsWith('example-');
+  const view=route.replace(/^example-/,'');
+  if(!S.demo&&Object.hasOwn(farmPages,view)){location.replace(farmPages[view]);return;}
+  S.view=view==='example'||VIEWS.some(v=>v.id===view)?view:'today';
+  if(S.demo&&S.view==='sensors')S.view='example';
+  if(S.view==='today'){
+    const params=new URLSearchParams(query);
+    if(!S.demo&&params.get('season')==='2027'&&params.get('field')==='20')S.view='field20';
+    else farmToday.date=params.get('date')||'';
+  }
+  if(S.view==='sensors'){
+    const params=new URLSearchParams(query),fid=params.get('field');
+    if(Object.hasOwn(MAPGEO.fields,fid)||/^A\d{2}-\d+$/.test(fid||''))sensorDesk.fid=fid;
+    sensorDesk.pilotDate=params.get('date');
+    sensorDesk.linkedZone=params.get('zone');
+  }
+  if(isTrainingMorning()){
+    if(fieldJournalFrame.hasAttribute('src'))fieldJournalFrame.removeAttribute('src');
+  }else{
+    if(location.protocol!=='file:'&&!fieldJournalFrame.hasAttribute('src'))fieldJournalFrame.src='/scouting/inspections';
+    loadFarmSeasons();
+  }
+  render();
+  if(!S.demo&&S.view!=='field20'&&(S.view==='today'||!farmToday.data))loadFarmToday();
+  if(!S.demo&&S.view==='season')loadFarmArchive();
+  if(S.view==='sensors')loadSensorDesk();
+  if(S.view==='today'&&new URLSearchParams(query).get('search')==='1')openPal();
+}
+document.addEventListener('change',event=>{
+  if(event.target.id!=='sensor-field')return;
+  sensorDesk.fid=event.target.value;
+  sensorDesk.error=false;
+  sensorDesk.linkedZone=null;
+  go('sensors');
+});
 window.addEventListener('hashchange',fromHash);
+function refreshJournalViews(){
+  if(S.view==='today')loadFarmToday();
+  if(S.view==='sensors')loadSensorDesk();
+}
+fieldJournal.addEventListener('close',refreshJournalViews);
+window.addEventListener('online',refreshJournalViews);
+window.addEventListener('message',event=>{
+  if(S.view==='sensors'&&event.origin===location.origin&&event.source===fieldJournalFrame.contentWindow&&event.data==='scouting-journal-updated'){
+    loadSensorDesk();
+  }
+});
 fromHash();
 })();

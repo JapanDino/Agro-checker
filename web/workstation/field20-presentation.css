@@ -1,0 +1,319 @@
+/* Field briefing. The photographic header is an illustration; the map below is the working parcel. */
+main:has(.morning) { background: #f4f2ea; }
+.view.morning {
+  --brief-ink: #17392d;
+  --brief-secondary: #4d6054;
+  --brief-line: #d9dfd2;
+  --brief-muted: #f2f4ec;
+  --brief-paper: #fffef8;
+  --brief-serif: "PT Serif", Georgia, "Times New Roman", serif;
+  color: var(--brief-ink);
+  padding: clamp(16px, 1.7vw, 30px) clamp(16px, 2.7vw, 46px) 44px;
+  gap: 0;
+  max-width: 1550px;
+}
+.morning .morning-hero {
+  position: relative;
+  isolation: isolate;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: end;
+  gap: 20px;
+  min-height: clamp(178px, 15.5vw, 220px);
+  padding: clamp(24px, 3vw, 48px);
+  border-radius: 14px 14px 0 0;
+  overflow: hidden;
+  color: #fffef3;
+  background: #244638;
+}
+.morning-hero::before {
+  content: "";
+  position: absolute;
+  z-index: -1;
+  inset: 0;
+  background-image: linear-gradient(90deg, rgba(13,38,30,.94) 0%, rgba(14,41,31,.71) 32%, rgba(17,38,21,.11) 71%),
+                    linear-gradient(0deg, rgba(16,35,24,.43), transparent 54%),
+                    url("/workstation/field20-landscape.jpg");
+  background-size: cover;
+  background-position: center, center, 65% 2%;
+}
+.morning-hero-copy { min-width: 0; }
+.morning .morning-kicker {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px 11px;
+  margin: 0;
+  font-size: 12px;
+  font-weight: 750;
+  line-height: 1.3;
+  letter-spacing: .095em;
+  text-transform: uppercase;
+  color: #f3df9b;
+}
+.morning-kicker span {
+  border-inline-start: 1px solid #c2c8a6;
+  padding-inline-start: 11px;
+  color: #f4f5e8;
+}
+.morning .morning-hero h1 {
+  margin: 8px 0 13px;
+  color: inherit;
+  font: 400 clamp(48px, 5.25vw, 84px)/1.03 var(--brief-serif);
+  letter-spacing: -.043em;
+}
+.morning .morning-crop {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px 12px;
+  align-items: center;
+  margin: 0;
+  color: #f3f4e6;
+  font-size: 14px;
+  font-weight: 580;
+}
+.morning-crop span + span::before {
+  content: "";
+  display: inline-block;
+  width: 3px;
+  height: 3px;
+  margin-inline-end: 12px;
+  border-radius: 50%;
+  background: #d2d4ae;
+  vertical-align: middle;
+}
+.morning-hero-actions {
+  align-self: start;
+  display: flex;
+  justify-content: flex-end;
+  flex-wrap: wrap;
+  gap: 7px;
+}
+.morning .btn { border-radius: 8px; }
+.morning .morning-hero-actions a {
+  background: rgba(16, 43, 30, .83);
+  color: #fffdf2;
+  border: 1px solid rgba(245,247,224,.6);
+  min-height: 37px;
+  padding: 8px 13px;
+  font-size: 12px;
+  text-decoration: none;
+}
+.morning .morning-hero-actions a:is(:hover,:focus-visible) { background: #173e30; color: #fff; }
+.morning .morning-photo-credit {
+  position: absolute;
+  inset: auto 12px 9px auto;
+  padding: 2px 6px;
+  border-radius: 3px;
+  background: rgba(10,32,24,.68);
+  color: #fffcea;
+  font-size: 10px;
+}
+.morning .morning-body { gap: 18px; min-width: 0; }
+.morning .morning-datebar {
+  display: flex;
+  gap: 14px clamp(18px, 3vw, 44px);
+  align-items: center;
+  background: var(--brief-paper);
+  padding: 12px clamp(18px, 2.1vw, 34px);
+  border: 1px solid var(--brief-line);
+  border-top: none;
+  border-radius: 0 0 12px 12px;
+}
+.morning .morning-datebar > .morning-date-cell { display: grid; gap: 1px; }
+.morning .morning-datebar :is(.morning-meta-label, label) { color: #556353; font-size: 11px; font-weight: 650; }
+.morning .morning-date-cell strong { color: var(--brief-ink); font-size: 13px; font-weight: 730; }
+.morning .morning-datebar input[type=date] { font-size: 13px; font-weight: 730; padding: 3px 7px; }
+.morning .morning-datebar .btn { color: var(--brief-ink); }
+.morning .morning-overview {
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1.03fr);
+  gap: 18px;
+  align-items: start;
+}
+.morning .card.block {
+  min-width: 0;
+  padding: clamp(18px, 1.8vw, 28px);
+  gap: 14px;
+  border: 1px solid var(--brief-line);
+  border-radius: 12px;
+  background: var(--brief-paper);
+  color: var(--brief-ink);
+  box-shadow: 0 2px 5px rgba(28,48,35,.035);
+}
+.morning .card h2 {
+  font-size: clamp(19px, 1.45vw, 24px);
+  line-height: 1.25;
+  letter-spacing: -.035em;
+  color: var(--brief-ink);
+  font-weight: 780;
+}
+.morning .card p { line-height: 1.5; }
+.morning .card p.hint,
+.morning .morning-entries .hint {
+  color: #5d6b5e;
+  font-size: 12px;
+  line-height: 1.48;
+  font-weight: 520;
+}
+.morning .morning-route-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 9px 12px;
+  flex-wrap: wrap;
+}
+.morning .morning-route-head h2 { font-size: 16px; letter-spacing: -.015em; }
+.morning .morning-status {
+  border: 1px solid #d1dac9;
+  border-radius: 5px;
+  padding: 4px 7px;
+  gap: 6px;
+  color: #365345;
+  background: #eaf1e6;
+  font-size: 11px;
+  font-weight: 750;
+  line-height: 1.4;
+}
+.morning .morning-status[data-status=risk] { color: #8c2f20; border-color: #e6c4b6; background: #f9e7da; }
+.morning .morning-status[data-status=check] { color: #714309; border-color: #e6d4a6; background: #faf0cd; }
+.morning .morning-status[data-status=normal] { color: #245336; border-color: #bed4b7; background: #e8f3df; }
+.morning .morning-status i { width: 6px; height: 6px; border-radius: 50%; }
+.morning .morning-target { gap: 11px; align-content: start; }
+.morning .morning-target h3 {
+  color: var(--brief-ink);
+  font: 500 clamp(29px, 2.6vw, 42px)/1.09 var(--brief-serif);
+  letter-spacing: -.033em;
+  overflow-wrap: anywhere;
+}
+.morning .morning-window { color: var(--brief-secondary); font-size: 14px; font-weight: 640; }
+.morning .morning-route-actions { display: flex; align-items: center; flex-wrap: wrap; gap: 5px 9px; margin-top: 3px; }
+.morning .morning-route-actions:empty { display: none; }
+.morning .morning-locate { display: none; }
+.morning .btn-primary {
+  padding: 11px 16px;
+  background: #23523b;
+  color: #fffef5;
+  font-weight: 730;
+  box-shadow: none;
+}
+.morning .btn-primary:not(:disabled):hover { background: #163c2b; }
+.morning .btn-primary:not(:disabled)::after {
+  content: ""; width: 15px; height: 10px; margin-inline-start: 5px; background: currentColor;
+  clip-path: polygon(0 43%,75% 43%,51% 7%,62% 0,100% 50%,62% 100%,51% 93%,75% 57%,0 57%);
+}
+.morning .btn:disabled { opacity: .7; cursor: wait; }
+.morning .btn-secondary:not(.morning-hero-actions a) { border: 1px solid var(--brief-line); background: var(--brief-muted); }
+.morning .btn-ghost { color: var(--brief-ink); }
+.morning .morning-evidence { display: grid; gap: 10px; margin-top: 4px; padding-top: 14px; border-top: 1px solid var(--brief-line); }
+.morning .morning-evidence h4 { color: var(--brief-ink); font-size: 14px; font-weight: 780; }
+.morning .morning-reasons { display: grid; gap: 6px; padding-left: 15px; line-height: 1.46; color: #374a3c; }
+.morning .morning-reasons li::marker,
+.morning .morning-gaps li::marker { color: #897540; }
+.morning .morning-reasons strong { color: #213d2e; font-weight: 750; }
+.morning .card.morning-map-card {
+  align-content: start;
+  padding: 0;
+  gap: 0;
+  overflow: hidden;
+}
+.morning .morning-map-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px 11px;
+  padding: 16px clamp(16px, 1.5vw, 24px);
+}
+.morning .morning-map-head h2 { font-size: 18px; }
+.morning .morning-selector { max-width: 100%; min-width: 0; }
+.morning .morning-selector select { max-width: 100%; min-height: 38px; font-size: 12px; padding: 7px; background: var(--brief-muted); }
+.morning .morning-map {
+  width: 100%;
+  height: clamp(225px, 19vw, 315px);
+  border-radius: 0;
+  background: #e1e4d3;
+}
+.morning .morning-map-foot { display: grid; gap: 6px; padding: 13px clamp(16px,1.5vw,24px) 16px; }
+.morning .morning-coords { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: baseline; gap: 4px 10px; }
+.morning .morning-coords span { color: var(--brief-secondary); font-variant-numeric: tabular-nums; font-size: 12px; }
+.morning .morning-map-foot :is(.hint, .morning-variety summary) { font-size: 12px; }
+.morning .morning-variety[open] p { line-height: 1.55; }
+.morning .morning-gaps {
+  border-inline-start: 4px solid #a28c54;
+  background: #faf8ed;
+}
+.morning .morning-gaps .morning-list { gap: 8px; padding-inline-start: 18px; line-height: 1.48; }
+.morning .morning-gaps .morning-actions { padding-top: 4px; }
+.morning .morning-history { gap: 14px; }
+.morning .morning-entries ol { padding: 0; }
+.morning .morning-entries li {
+  padding: 16px 17px;
+  border: 1px solid var(--brief-line);
+  border-inline-start: 3px solid #50745a;
+  border-radius: 7px;
+  background: #f7f8ef;
+}
+.morning .morning-entries li + li { margin-top: 9px; }
+.morning .morning-history-head strong { font-size: 16px; }
+.morning .morning-history-head time { color: var(--brief-secondary); }
+.morning .morning-logged-decision { display: grid; gap: 3px; padding-top: 9px; border-top: 1px solid var(--brief-line); }
+.morning .morning-logged-decision b { font-size: 12px; color: var(--brief-secondary); }
+.morning .morning-form {
+  display: grid;
+  grid-template-columns: minmax(160px, .37fr) minmax(0, 1fr);
+  gap: clamp(16px, 2vw, 34px);
+  align-items: start;
+}
+.morning .morning-form[hidden] { display: none; }
+.morning .morning-form h2 {
+  margin: 8px 0;
+  font: 500 clamp(28px, 2.8vw, 43px)/1.13 var(--brief-serif);
+  letter-spacing: -.04em;
+}
+.morning .morning-form .eyebrow { font-size: 11px; color: #586c54; }
+.morning .morning-form form { width: 100%; max-width: none; }
+.morning .morning-control :is(input,select,textarea) {
+  color: var(--brief-ink); border-color: #bdcabe; border-radius: 6px; background: #fffefa;
+}
+.morning .morning-form textarea { min-height: 68px; }
+.morning .morning-form input[type=checkbox] { accent-color: #23523b; }
+.morning .morning-confirm { min-height: 34px; }
+.morning .morning-saved { color: #285c3d; }
+.morning .morning-body :is(button,a,input,select,textarea,summary):focus-visible,
+.morning .morning-hero a:focus-visible { outline: 3px solid #b98220; outline-offset: 3px; }
+.morning :is(#morning-history-title,#morning-map-title,#morning-title,#morning-inspect-title) { scroll-margin: 18px; }
+@media (max-width: 880px) {
+  .morning .morning-hero { min-height: 185px; padding: 22px; gap: 14px; }
+  .morning .morning-overview { grid-template-columns: minmax(0,1fr); }
+  .morning .morning-locate { display: inline-flex; }
+  .morning .morning-form { grid-template-columns: minmax(0,1fr); }
+  .morning .morning-map { height: 280px; }
+  .morning .morning-hero-actions { max-width: 215px; }
+}
+@media (max-width: 600px) {
+  .view.morning { padding: 12px 12px 24px; }
+  .morning .morning-body { gap: 12px; }
+  .morning .morning-hero { grid-template-columns: minmax(0,1fr); align-content: end; gap: 14px; min-height: 175px; padding: 20px 16px; }
+  .morning-hero::before { background-position: center, center, 60% 50%; }
+  .morning .morning-hero h1 { margin: 6px 0 7px; font-size: clamp(42px,11vw,62px); }
+  .morning .morning-kicker { font-size: 10px; }
+  .morning .morning-crop { font-size: 12px; }
+  .morning .morning-hero-actions { justify-content: flex-start; max-width: 100%; gap: 4px; }
+  .morning .morning-hero-actions a { min-height: 33px; font-size: 11px; padding: 7px 8px; }
+  .morning .morning-photo-credit { top: 5px; right: 6px; bottom: auto; font-size: 9px; }
+  .morning .morning-datebar { padding: 10px 13px; gap: 8px 13px; }
+  .morning .morning-datebar > .morning-date-cell { flex-basis: auto; }
+  .morning .morning-datebar .morning-meta-label { flex-basis: auto; font-size: 10px; }
+  .morning .morning-datebar strong { font-size: 12px; }
+  .morning .morning-datebar .btn { min-height: 32px; font-size: 12px; }
+  .morning .morning-overview { gap: 12px; }
+  .morning .card.block { padding: 16px; gap: 12px; }
+  .morning .morning-route-head { align-items: flex-start; }
+  .morning .morning-target h3 { font-size: 30px; }
+  .morning .morning-route-actions .btn { min-height: 40px; }
+  .morning .card.morning-map-card { padding: 0; gap: 0; }
+  .morning .morning-map { height: 235px; }
+  .morning .morning-map-head { padding: 13px; }
+  .morning .morning-form form { min-width: 0; }
+  .morning .morning-form-grid { grid-template-columns: minmax(0,1fr); }
+}

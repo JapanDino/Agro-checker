@@ -2,30 +2,34 @@
 /* «Сегодня»: field queue by draft disease-risk rules, farm-records import, inspection marks,
    and sensor-node siting factors. Everything goes through the local API; the example dataset
    is only previewed and never written to the journal. */
-window.ScoutingToday={create({api,getData,onNotice,onChange,onOpenArea}){
+window.ScoutingToday={create({api,getData,onNotice,onChange,onOpenArea,weather}){
   const $=id=>document.getElementById(id);
   const el=(tag,text,parent,cls)=>{const n=document.createElement(tag);if(text!==undefined&&text!==null)n.textContent=text;if(cls)n.className=cls;if(parent)parent.append(n);return n;};
   const uid=()=>crypto.randomUUID().replaceAll('-','');
   const day=v=>v?new Date(v+'T12:00:00Z').toLocaleDateString('ru-RU',{day:'numeric',month:'long'}):'—';
   const fullDay=v=>v?new Date(v+'T12:00:00Z').toLocaleDateString('ru-RU',{day:'numeric',month:'long',year:'numeric'}):'—';
-  const STATUS={risk:'Риск',check:'Проверить',normal:'Норма',no_rules:'Нет правил',no_data:'Нет данных учёта'};
+  const STATUS={risk:'Риск',check:'Проверить',normal:'Норма',no_rules:'Нет правил',no_data:'Недостаточно данных'};
   const DEMO_DATE='2024-05-20';
-  let source='example',date=DEMO_DATE,result=null,run=0,decided=false,recordsRequest=uid(),markRequest=uid(),markFid='',preview=null;
+  const weatherDays=Object.values(weather||{}).flatMap(period=>period.daily||[])
+    .filter(day=>day.hours===24&&[day.temperature_2m,day.relative_humidity_2m,day.precipitation].every(Number.isFinite));
+  const dates={journal:weatherDays.map(day=>day.date).sort().at(-1)||new Date().toLocaleDateString('sv-SE',{timeZone:'Europe/Moscow'}),example:DEMO_DATE};
+  let source='journal',date=dates.journal,result=null,run=0,recordsRequest=uid(),markRequest=uid(),markFid='',preview=null;
 
   const pressSource=()=>{for(const b of document.querySelectorAll('[data-today-source]'))b.setAttribute('aria-pressed',String(b.dataset.todaySource===source));};
   $('today-date').value=date;
-  $('today-date').addEventListener('change',()=>{if($('today-date').value){date=$('today-date').value;render();}});
-  for(const b of document.querySelectorAll('[data-today-source]'))b.addEventListener('click',()=>{source=b.dataset.todaySource;decided=true;pressSource();render();});
+  $('today-date').addEventListener('change',()=>{if($('today-date').value){date=dates[source]=$('today-date').value;render();}});
+  function switchSource(value){source=value;date=dates[value];$('today-date').value=date;pressSource();return render();}
+  for(const b of document.querySelectorAll('[data-today-source]'))b.addEventListener('click',()=>switchSource(b.dataset.todaySource));
   pressSource();
 
   async function render(){
     const current=++run;
-    // Use the farm's own records when they exist; otherwise start on the labelled example.
-    if(!decided){decided=true;try{const probe=await api(`/api/scouting/risk?date=${date}&source=journal`);if(probe.source?.kind==='journal')source='journal';}catch{}pressSource();}
     $('today-list').setAttribute('aria-busy','true');
-    try{result=await api(`/api/scouting/risk?${new URLSearchParams({date,source})}`);}
+    let response;
+    try{response=await api(`/api/scouting/risk?${new URLSearchParams({date,source})}`);}
     catch(error){if(current!==run)return;result=null;$('today-list').replaceChildren();el('p',error.message,$('today-list'),'today-error');$('today-summary').replaceChildren();$('today-source').replaceChildren();$('today-side').replaceChildren();$('today-list').removeAttribute('aria-busy');return;}
     if(current!==run)return;
+    result=response;
     $('today-list').removeAttribute('aria-busy');
     drawSource();drawSummary();drawList();drawSide();onChange?.();
   }
@@ -51,9 +55,13 @@ window.ScoutingToday={create({api,getData,onNotice,onChange,onOpenArea}){
   function drawList(){
     const box=$('today-list');box.replaceChildren();
     const active=result.fields.filter(f=>!['no_data','no_rules'].includes(f.status)),rest=result.fields.filter(f=>['no_data','no_rules'].includes(f.status));
-    if(!active.length){const empty=el('div',null,box,'today-empty');el('h3',result.source.kind==='none'?'Загрузите данные учёта':'Нет полей с правилами на эту дату',empty);el('p',result.source.kind==='none'?'Очередь строится по культурам, фазам и обработкам из учёта хозяйства. Пока можно открыть пример.':'Правила черновика охватывают озимые зерновые. Проверьте культуры и фазы в выгрузке.',empty);}
+    if(!active.length){const empty=el('div',null,box,'today-empty');el('h3',result.source.kind==='none'?'Загрузите данные учёта':'На выбранную дату нет расчёта по полям',empty);el('p',result.source.kind==='none'?'Для расчёта нужны сведения о культурах, фазах и обработках.':'Причина для каждой обводки указана ниже.',empty);}
     for(const f of active)row(f,box);
-    if(rest.length){const d=el('details',null,box,'today-rest');el('summary',`Ещё ${rest.length} обводок без данных учёта или правил`,d);el('p',rest.map(f=>f.id+(f.status==='no_rules'&&f.crop?' · '+f.crop:'')).join(', '),d);}
+    if(rest.length){
+      const d=el('details',null,box,'today-rest');el('summary',`Обводки без расчёта · ${rest.length}`,d);
+      const list=el('ul',null,d);
+      for(const f of rest)el('li',[f.id,f.crop,...(f.reasons?.length?f.reasons:[STATUS[f.status]])].filter(Boolean).join(' · '),list);
+    }
   }
 
   function row(f,box){
@@ -90,25 +98,78 @@ window.ScoutingToday={create({api,getData,onNotice,onChange,onOpenArea}){
   }
 
   /* Farm records import */
-  function openRecords(){recordsRequest=uid();preview=null;$('records-file').value='';$('records-file-name').textContent='Файл не выбран';$('records-preview').replaceChildren();$('records-confirm').checked=false;$('records-status').textContent='';updateSave();$('records-dialog').showModal();}
+  let importReturn='', field20Records=false, sensorRequest='', previewRun=0;
+  function returnToMorning(){
+    if(importReturn)location.assign(importReturn);
+  }
+  function openRecords(forField20=false){
+    ++previewRun;
+    field20Records=forField20===true;
+    if(!field20Records)importReturn='';
+    $('records-title').textContent=field20Records?'Учёт поля №20 · сезон 2027':'Загрузить выгрузку из учёта';
+    $('records-general-help').hidden=field20Records;
+    $('records-general-links').hidden=field20Records;
+    $('records-field20-help').hidden=!field20Records;
+    $('field20-records-template').hidden=!field20Records;
+    recordsRequest=uid();preview=null;$('records-file').value='';$('records-file-name').textContent='Файл не выбран';$('records-preview').replaceChildren();$('records-confirm').checked=false;$('records-status').textContent='';updateSave();$('records-dialog').showModal();
+  }
+  function openField20Import(kind,date){
+    const params=new URLSearchParams({season:'2027',field:'20'});
+    if(/^\d{4}-\d{2}-\d{2}$/.test(date||''))params.set('date',date);
+    importReturn='/workstation/#today?'+params;
+    if(kind==='records'){openRecords(true);return;}
+    sensorRequest=uid();
+    $('field20-sensor-form').reset();
+    $('field20-sensor-status').textContent='';
+    $('field20-sensor-dialog').showModal();
+  }
+  function downloadCsv(filename,lines){
+    const url=URL.createObjectURL(new Blob(['\uFEFF',lines.join('\r\n')+'\r\n'],{type:'text/csv;charset=utf-8'}));
+    const link=document.createElement('a');link.href=url;link.download=filename;link.click();
+    setTimeout(()=>URL.revokeObjectURL(url),1000);
+  }
+  $('field20-records-template').addEventListener('click',()=>downloadCsv('поле-20-учёт.csv',[
+    'тип;обводка;поле_в_учёте;культура;дата_сева;фаза;дата_фазы;дата;препарат;вид;болезнь;широта;долгота',
+    'поле;A20-862;Поле №20;озимая пшеница;;;;;;;;;'
+  ]));
+  $('field20-sensor-template').addEventListener('click',()=>downloadCsv('поле-20-измерения.csv',['время;лист_влажный;температура;влажность;осадки']));
+  $('close-field20-sensor').addEventListener('click',()=>$('field20-sensor-dialog').close());
+  $('field20-sensor-form').addEventListener('submit',async event=>{
+    event.preventDefault();
+    const button=$('field20-sensor-save'),status=$('field20-sensor-status'),file=$('field20-series-file').files[0];
+    if(!file||file.size>2_500_000){status.textContent='Выберите CSV размером до 2,5 МБ.';return;}
+    button.disabled=true;status.textContent='Проверяем измерения и положение узла…';
+    try{
+      await api('/api/scouting/sensor-series',{request_id:sensorRequest,fid:'A20-862',node_name:$('field20-node').value.trim(),
+        latitude:$('field20-lat').valueAsNumber,longitude:$('field20-lon').valueAsNumber,csv:await file.text()});
+      $('field20-sensor-dialog').close();returnToMorning();
+    }catch(error){status.textContent=error.message;}finally{button.disabled=false;}
+  });
   function updateSave(){$('save-records').disabled=!preview||preview.errors?.length>0||!$('records-confirm').checked;}
   $('open-records').addEventListener('click',openRecords);
   $('close-records').addEventListener('click',()=>$('records-dialog').close());
   $('records-confirm').addEventListener('change',updateSave);
   $('records-file').addEventListener('change',async()=>{
-    const file=$('records-file').files[0];preview=null;updateSave();const box=$('records-preview');box.replaceChildren();$('records-file-name').textContent=file?file.name:'Файл не выбран';if(!file)return;
+    const current=++previewRun;
+    const file=$('records-file').files[0];preview=null;$('records-confirm').checked=false;updateSave();const box=$('records-preview');box.replaceChildren();$('records-file-name').textContent=file?file.name:'Файл не выбран';if(!file)return;
     if(file.size>2_500_000){el('p','Файл больше 2,5 МБ.',box,'records-error');return;}
     try{
-      const text=await file.text();preview=await api('/api/scouting/records/preview',{filename:file.name,csv:text});preview.csv=text;preview.filename=file.name;
+      const text=await file.text(),checked=await api('/api/scouting/records/preview',{filename:file.name,csv:text});
+      if(current!==previewRun)return;
+      preview=checked;preview.csv=text;preview.filename=file.name;
+      if(field20Records){
+        const rows=[...preview.fields,...preview.treatments,...preview.foci];
+        if(!rows.length||rows.some(row=>row.id!=='A20-862'))preview.errors.push('Для этой карточки загрузите строки с обводкой A20-862. Общая загрузка хозяйства доступна из раздела «Сегодня».');
+      }
       const tiles=el('div',null,box,'records-counts');for(const[k,v]of [['Полей',preview.fields?.length??0],['Обработок',preview.treatments?.length??0],['Очагов',preview.foci?.length??0]]){const t=el('div',null,tiles);el('span',k,t);el('strong',String(v),t);}
       if(preview.errors?.length){const ul=el('ul',null,box,'records-errors');for(const e of preview.errors.slice(0,12))el('li',e,ul);}
       if(preview.warnings?.length){const ul=el('ul',null,box,'records-warnings');for(const e of preview.warnings.slice(0,8))el('li',e,ul);}
-    }catch(error){el('p',error.message,box,'records-error');}
+    }catch(error){if(current===previewRun)el('p',error.message,box,'records-error');}
     updateSave();
   });
   $('save-records').addEventListener('click',async()=>{
     if(!preview)return;const button=$('save-records');button.disabled=true;$('records-status').textContent='Сохраняем…';
-    try{await api('/api/scouting/records',{request_id:recordsRequest,filename:preview.filename,csv:preview.csv,confirm_farm_data:true});$('records-dialog').close();source='journal';decided=true;pressSource();onNotice?.('Данные учёта сохранены. Очередь пересчитана по ним.');render();}
+    try{await api('/api/scouting/records',{request_id:recordsRequest,filename:preview.filename,csv:preview.csv,confirm_farm_data:true});$('records-dialog').close();if(field20Records){returnToMorning();return;}onNotice?.('Данные учёта сохранены. Очередь пересчитана по ним.');switchSource('journal');}
     catch(error){$('records-status').textContent=error.message;updateSave();}
   });
 
@@ -149,5 +210,5 @@ window.ScoutingToday={create({api,getData,onNotice,onChange,onOpenArea}){
   for(const b of document.querySelectorAll('[data-aside]'))b.addEventListener('click',()=>setTimeout(siting,0));
   window.addEventListener('agropulse-siting',()=>setTimeout(()=>siting(true),0));
 
-  return {render,openRecords,note:()=>result?`Риск ${result.summary.risk||0} · проверить ${result.summary.check||0}`:'Поля по риску'};
+  return {render,openRecords,openField20Import,note:()=>result?`Риск ${result.summary.risk||0} · проверить ${result.summary.check||0}`:'Поля по риску'};
 }};

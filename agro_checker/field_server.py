@@ -1,6 +1,6 @@
 """Loopback-only UI and bounded JSON API for the shadow field pilot."""
 
-from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from http.server import BaseHTTPRequestHandler
 import json
 from pathlib import Path
 import secrets
@@ -10,6 +10,7 @@ from urllib.parse import urlparse, parse_qs
 
 from .field_live import capture_forecast
 from .field_store import FieldStore, encoded, seed_demo
+from .local_http import LocalHTTPServer
 from .pipeline import ROOT
 
 
@@ -51,10 +52,21 @@ def make_server(directory, port=8770):
                     return
                 if path.startswith('/workstation/'):
                     from .scouting_server import WORKSTATION_FILES
+                    from . import leaf_wetness_report
+                    if path == leaf_wetness_report.ROUTE:
+                        params = parse_qs(urlparse(self.path).query, keep_blank_values=True, max_num_fields=6)
+                        body = leaf_wetness_report.page(leaf_wetness_report.DEFAULT_DIRECTORY, params)
+                        return self.reply(200, body.encode('utf-8'), 'text/html; charset=utf-8')
                     if path in WORKSTATION_FILES:
                         if urlparse(self.path).query:raise ValueError('Неизвестные параметры страницы')
                         file, mime = WORKSTATION_FILES[path]
                         return self.reply(200, (ROOT/'web/workstation'/file).read_bytes(), mime)
+                if path.startswith('/api/workstation/'):
+                    from .scouting_server import DEFAULT_DIRECTORY, WORKSTATION_API, workstation_data
+                    if path not in WORKSTATION_API:
+                        return self.reply(404, {'error': 'Раздел не найден'})
+                    params = parse_qs(urlparse(self.path).query, keep_blank_values=True, max_num_fields=6)
+                    return self.reply(200, workstation_data(path, params, DEFAULT_DIRECTORY, store, token))
                 if path.startswith('/api/scouting/'):
                     try:from . import farm_scouting as scout
                     except ImportError:return self.reply(503,{'error':'Модуль архивных карт недоступен. Проверьте зависимости requirements-scouting.txt; данные не подменены.'})
@@ -65,8 +77,8 @@ def make_server(directory, port=8770):
                         return {k:v[0] for k,v in q.items()}
                     if path == '/api/scouting/state':
                         query([])
-                        from .farm_workspace import plans
-                        return self.reply(200, {**scout.overview(), **scout.listing(store), 'plans':plans(store), 'token':token})
+                        from .scouting_server import DEFAULT_DIRECTORY, scouting_state
+                        return self.reply(200, {**scouting_state(store, DEFAULT_DIRECTORY), 'token':token})
                     if path == '/api/scouting/today':
                         from .scouting_review import today
                         query([])
@@ -81,6 +93,10 @@ def make_server(directory, port=8770):
                     if path == '/api/scouting/field-context':
                         from .scouting_field_context import DEFAULT_DIRECTORY, field_context
                         return self.reply(200, field_context(DEFAULT_DIRECTORY, query(['fid'])['fid']))
+                    if path == '/api/scouting/field-context-index':
+                        from .scouting_field_context import DEFAULT_DIRECTORY, field_context_index
+                        query([])
+                        return self.reply(200, field_context_index(DEFAULT_DIRECTORY))
                     if path == '/api/scouting/operation-image':
                         from .scouting_field_context import DEFAULT_DIRECTORY, operation_image
                         return self.reply(200, operation_image(DEFAULT_DIRECTORY, **query(['fid','event','scene'])), 'image/png')
@@ -113,8 +129,12 @@ def make_server(directory, port=8770):
                         from .field_risk import records_template,records_example
                         query([]);return self.reply(200,(records_template() if path.endswith('template') else records_example()),'text/csv; charset=utf-8')
                     if path == '/api/scouting/siting':
-                        from .sensor_siting import siting
-                        return self.reply(200, siting(store,query(['fid'])['fid']))
+                        from .scouting_field_context import DEFAULT_DIRECTORY
+                        from .sensor_siting import field_list, imported_boundaries, siting
+                        boundaries = imported_boundaries(DEFAULT_DIRECTORY)
+                        if not q:
+                            return self.reply(200, field_list(boundaries))
+                        return self.reply(200, siting(store,query(['fid'])['fid'],boundaries))
                     match = re.fullmatch(r'/api/scouting/visits/([a-f0-9]{32})/photos/([a-f0-9]{64})',path)
                     if match:
                         query([]);content,mime = scout.saved_photo(store,match[1],match[2])
@@ -202,11 +222,14 @@ def make_server(directory, port=8770):
                         return self.reply(404, {"error": "Архивная съёмка не найдена"})
                     except (ImportError, ValueError, OSError):
                         return self.reply(503, {"error": "Архив карт недоступен или не прошёл проверку. Данные не заменены расчётными значениями."})
-                files = {"/scouting/about": (ROOT/"web/scouting/about.html", "text/html; charset=utf-8"),
+                files = {"/favicon.ico": (ROOT/"web/scouting/assets/agropulse-symbol.svg", "image/svg+xml"),
+                         "/scouting/about": (ROOT/"web/scouting/about.html", "text/html; charset=utf-8"),
                          "/farm-reconstruction": (ROOT/"web/farm-reconstruction/index.html", "text/html; charset=utf-8"),
                          "/scouting": (ROOT/"web/scouting/index.html", "text/html; charset=utf-8"),
                          "/scouting/inspections": (ROOT/"web/scouting/index.html", "text/html; charset=utf-8"),
                          "/scouting/app.js": (ROOT/"web/scouting/app.js", "text/javascript; charset=utf-8"),
+                         "/scouting/shell.js": (ROOT/"web/scouting/shell.js", "text/javascript; charset=utf-8"),
+                         "/scouting/shell.css": (ROOT/"web/scouting/shell.css", "text/css; charset=utf-8"),
                          "/scouting/plans.js": (ROOT/"web/scouting/plans.js", "text/javascript; charset=utf-8"),
                          "/scouting/styles.css": (ROOT/"web/scouting/styles.css", "text/css; charset=utf-8"),
                          "/scouting/theme.css": (ROOT/"web/scouting/theme.css", "text/css; charset=utf-8"),
@@ -300,13 +323,24 @@ def make_server(directory, port=8770):
                 if path == '/api/scouting/plans':
                     from .farm_workspace import save_plan
                     result=save_plan(store,body)
-                elif path in ['/api/scouting/records/preview','/api/scouting/records','/api/scouting/marks','/api/scouting/sensor-series']:
+                elif path.startswith('/api/workstation/') or path in ['/api/scouting/records/preview','/api/scouting/records','/api/scouting/sensor-series']:
+                    from .scouting_server import DEFAULT_DIRECTORY, FARM_IMPORTS, WORKSTATION_WRITES, field_action
+                    if path not in FARM_IMPORTS and path not in WORKSTATION_WRITES:
+                        return self.reply(404, {'error': 'Действие не найдено'})
+                    if urlparse(self.path).query:
+                        raise ValueError('Параметры URL для сохранения не поддерживаются')
+                    result = field_action(path, DEFAULT_DIRECTORY, store, body)
+                elif path == '/api/scouting/marks':
                     from . import field_risk
-                    result={'/api/scouting/records/preview':field_risk.records_preview,'/api/scouting/records':field_risk.save_records,
-                            '/api/scouting/marks':field_risk.save_mark,'/api/scouting/sensor-series':field_risk.save_sensor_series}[path](store,body)
+                    result = field_risk.save_mark(store,body)
                 elif path in ['/api/scouting/tasks','/api/scouting/visits']:
                     from .farm_scouting import save_task,save_visit
-                    result = save_task(store,body) if path.endswith('/tasks') else save_visit(store,body)
+                    if path.endswith('/tasks'):
+                        from .scouting_field_context import DEFAULT_DIRECTORY
+                        from .sensor_siting import imported_boundaries
+                        result = save_task(store, body, boundaries=imported_boundaries(DEFAULT_DIRECTORY), directory=DEFAULT_DIRECTORY)
+                    else:
+                        result = save_visit(store, body)
                 elif path == '/api/site-validation/plans':
                     from .site_validation_plans import save,Conflict
                     try:result=save(store,body)
@@ -376,7 +410,7 @@ def make_server(directory, port=8770):
                 self.reply(200, result)
             except (ValueError, KeyError, TypeError, OSError) as exc: self.reply(400, {"error": str(exc)})
 
-    server = ThreadingHTTPServer(("127.0.0.1", port), Handler)
+    server = LocalHTTPServer(("127.0.0.1", port), Handler)
     server.field_store = store
     server.field_capture_lock = capture_lock
     return server

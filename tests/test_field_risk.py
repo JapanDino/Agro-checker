@@ -107,7 +107,7 @@ class FieldRiskTest(unittest.TestCase):
         self.assertEqual(f['R01']['status'], 'risk')
         self.assertEqual(f['R01']['inspect_by'], '2027-05-22')  # rust: 12.05 + 10 days
         self.assertIn('лист влажный 14 ч', f['R01']['reasons'][0])
-        self.assertIn('фунгицида не было', f['R01']['reasons'][-1])
+        self.assertIn('в учёте нет записи о внесении фунгицида', f['R01']['reasons'][-1])
         self.assertEqual(f['R02']['status'], 'risk');self.assertIn('смыт дождём 11,0 мм', f['R02']['reasons'][-1])
         self.assertEqual(f['R07']['status'], 'normal')  # protected 12.05–25.05, not ending within 3 days of 20.05
         self.assertEqual(f['R09']['status'], 'normal');self.assertIn('до фазы', f['R09']['reasons'][0])
@@ -187,6 +187,25 @@ class FieldRiskTest(unittest.TestCase):
         self.assertEqual(f['R02']['data_source'], 'era5_sector');self.assertEqual(f['R02']['status'], 'risk')
 
     # ── real archive ──
+    def test_archive_edge_cannot_report_normal_for_the_whole_window(self):
+        first_day = min(r.weather()[0])
+        view = r.risk_view(None, first_day.isoformat(), 'example')
+        self.assertEqual(view['summary']['normal'], 0)
+        field = next(f for f in view['fields'] if f['id'] == 'R01')
+        self.assertEqual(field['status'], 'no_data')
+        self.assertTrue(all(d['status'] == 'no_data' for d in field['diseases']))
+        self.assertTrue(any('1 из 10 суток' in reason for reason in field['reasons']))
+
+    def test_example_excludes_farm_inspections_and_sensor_series(self):
+        raw = {'request_id': rid(), 'fid': 'R11', 'observed_on': '2024-05-20', 'result': 'focus',
+               'disease': 'септориоз', 'notes': '', 'actor': 'Проверка', 'real_visit_confirmed': True}
+        r.save_mark(self.store, raw, NOW)
+        with mock.patch.object(r, '_sensor_days', wraps=r._sensor_days) as sensor_days:
+            view = r.risk_view(self.store, '2024-05-20', 'example')
+        sensor_days.assert_called_once_with(None)
+        self.assertEqual(view['marks_summary']['focus_total'], 0)
+        self.assertTrue(all(not field['marks'] for field in view['fields']))
+
     def test_real_spring_2024_example_shape(self):
         v = r.risk_view(None, '2024-05-20', 'example')
         self.assertEqual(v['source']['kind'], 'example');self.assertEqual(v['rules']['status'], 'draft_unvalidated')

@@ -52,13 +52,13 @@ window.ScoutingVisitDrafts = (() => {
     get: taskId => read('drafts', store => store.get(taskId)),
     workspace: () => read('workspace', store => store.get('current')),
     saveWorkspace: state => {
-      const {items, periods, snapshot_at, default_period, tasks} = state;
+      const {items, periods, snapshot_at, default_period, tasks, farm_fields} = state;
       const visitStatuses = state.visitStatuses ?? state.visits.map(({payload,recorded_at_utc}) => {
         const {task_id, request_id, observed_at_utc, outcome} = payload;
         return {task_id, request_id, observed_at_utc, outcome, recorded_at_utc};
       });
       return transaction('workspace', 'readwrite', store => {
-        store.put({items, periods, snapshot_at, default_period, tasks, visitStatuses, visits:[], plans:[]}, 'current');
+        store.put({items, periods, snapshot_at, default_period, tasks, farm_fields, visitStatuses, visits:[], plans:[]}, 'current');
       });
     },
     save(draft, expectedRevision) {

@@ -1,0 +1,50 @@
+<!doctype html><html lang="ru"><head><meta charset="utf-8">
+    <meta name="viewport" content="width=device-width,initial-scale=1"><title>Влажность листа · AgroPulse</title>
+    <style>:root{color-scheme:light;font-family:"Segoe UI",Arial,sans-serif;color:#17382a;background:#f3f6f1}
+*{box-sizing:border-box}
+body{margin:0}
+main{max-width:960px;margin:auto;padding:24px clamp(14px,4vw,44px) 60px}
+header{font-weight:650;margin-bottom:28px}
+h1{font-size:clamp(2rem,5vw,3.25rem);line-height:1.05;letter-spacing:-.035em;margin:0}
+h2{font-size:clamp(1.25rem,3vw,1.7rem);line-height:1.2;margin:0 0 14px}
+p{line-height:1.55;max-width:78ch}
+a{color:#175f40}
+section{background:white;border:1px solid #d6e0d6;border-radius:14px;padding:clamp(14px,3vw,27px);margin-top:18px}
+section p:last-child{margin-bottom:0}
+.decision{background:#e2f0df;border-color:#b4d0b1}
+.muted{font-size:.9rem;color:#4e6358}
+form,label{display:flex;gap:10px;align-items:center;flex-wrap:wrap}
+form{padding:6px 0}input,button{font:inherit;border-radius:6px;padding:8px 12px;border:1px solid #aebfaf;background:white}
+button{background:#215b3c;color:white;cursor:pointer}
+.table-wrap{overflow:auto}
+table{width:100%;border-collapse:collapse;font-size:.95rem;font-variant-numeric:tabular-nums}
+th,td{text-align:left;border-bottom:1px solid #dce3dc;padding:8px 10px;vertical-align:top}
+th{color:#526858;font-size:.85rem}
+summary{cursor:pointer;font-weight:650;color:#175f40;padding:8px 0}
+@media(max-width:520px){th,td{padding:7px 4px}table{font-size:.86rem}}
+@media print{main{max-width:none;padding:0}header,form{display:none}section{border:0;padding:0}.table-wrap{overflow:visible}}
+</style></head><body><main><header>AgroPulse</header><h1>Влажность листа</h1>
+    <p>Модель оценивает, в какие завершившиеся часы датчик листа показал бы увлажнение не менее 30 минут.</p>
+    <section><h2>Поле №4 · погода сектора, 2024</h2><p>Расчёт на конец 03.06.2024.</p>
+    <p>Время московское. В таблице указано число влажных часов из числа часов с погодой.
+    Модель ERA5 использует температуру, влажность воздуха и осадки. Версия ERA5-Seamless также учитывает
+    ветер, солнечную радиацию и верхний слой почвы.</p>
+    <table><thead><tr><th>Дата</th><th>По ERA5</th><th>По ERA5-Seamless</th></tr></thead><tbody><tr><td>2024-05-25</td><td>0 / 24</td><td>0 / 24</td></tr><tr><td>2024-05-26</td><td>0 / 24</td><td>0 / 24</td></tr><tr><td>2024-05-27</td><td>6 / 24</td><td>0 / 24</td></tr><tr><td>2024-05-28</td><td>0 / 24</td><td>0 / 24</td></tr><tr><td>2024-05-29</td><td>15 / 24</td><td>10 / 24</td></tr><tr><td>2024-05-30</td><td>13 / 24</td><td>13 / 24</td></tr><tr><td>2024-05-31</td><td>10 / 24</td><td>9 / 24</td></tr><tr><td>2024-06-01</td><td>9 / 24</td><td>7 / 24</td></tr><tr><td>2024-06-02</td><td>9 / 24</td><td>8 / 24</td></tr><tr><td>2024-06-03</td><td>7 / 24</td><td>7 / 24</td></tr></tbody></table></section>
+    <section><h2>Проверка на новых станциях</h2><p>Франция, 2023–2025 годы. F1 объединяет точность и полноту обнаружения влажных часов.
+    Ночную ошибку считаем по сумме минут увлажнения, измеренных датчиком с 19:00 до 07:00 местного времени.</p>
+    <div class="table-wrap"><table><thead><tr><th>Источник погоды</th><th>F1 модели</th><th>F1 правила</th><th>Точность ML</th><th>Полнота ML</th><th>Средняя абсолютная ошибка за ночь</th><th>Часы теста F1</th></tr></thead>
+    <tbody><tr><td>Местная метеостанция</td><td>0,776</td><td>0,710</td><td>74,6%</td><td>80,9%</td><td>2,19 ч</td><td>442392</td></tr><tr><td>Метеостанция с радиацией и ветром</td><td>0,780</td><td>0,710</td><td>74,6%</td><td>81,7%</td><td>2,19 ч</td><td>441920</td></tr><tr><td>Архив ERA5</td><td>0,693</td><td>0,634</td><td>57,4%</td><td>87,4%</td><td>3,20 ч</td><td>447029</td></tr><tr><td>Архив ERA5-Seamless</td><td>0,681</td><td>0,608</td><td>57,6%</td><td>83,3%</td><td>3,32 ч</td><td>447029</td></tr></tbody></table></div><p>Датчики французских станций дают эталон увлажнения.
+    Оценка эффективности выездов и подтверждение болезни требуют результатов полевых осмотров.</p>
+    <p><a href="https://doi.org/10.57745/BQ0BWB">AgroClim INRAE v4.0</a> ·
+    <a href="https://open-meteo.com/en/docs/historical-weather-api">Архив погоды Open-Meteo / ECMWF</a></p></section>
+    <section><h2>Сколько участков с бурой ржавчиной нашли при одинаковом числе выездов</h2>
+    <p>В архивном сравнении очередь осмотров использовала почасовой сигнал CatBoost по ERA5.
+    Участок с подтверждённой ржавчиной засчитывали один раз за сезон.</p>
+    <div class="table-wrap"><table><thead><tr><th>Архив</th><th>Выездов у каждой стратегии</th>
+    <th>Нашёл календарь</th><th>Нашёл сигнал</th></tr></thead><tbody>
+    <tr><td>Бавария, 2026</td><td>18</td><td>2</td><td>3</td></tr>
+    <tr><td>Австрия, 2021–2026</td><td>466</td><td>23</td><td>23</td></tr>
+    </tbody></table></div><p>В Баварии обследовали 7 участков 6 недель подряд.
+    Из 5040 вариантов исходного порядка сигнал нашёл больше участков в 1952,
+    в остальных 3088 результат совпал. Пользу для хозяйства предстоит проверить по его собственным осмотрам.</p></section>
+    </main></body></html>
