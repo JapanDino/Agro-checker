@@ -757,6 +757,32 @@ function farmWetNight(data){
     '<a class="btn btn-sm btn-secondary" href="/workstation/wet-hours">Проверить по своей станции</a></section>';
 }
 
+function farmNextDayMinimum(forecast){
+  if(!forecast)return '';
+  const degrees=value=>value==null?'—':value.toLocaleString('ru-RU',{maximumFractionDigits:2})+' °C';
+  const quality=forecast.quality;
+  const reason={
+    missing_weather:'Для прогноза нужны семь полных дней погоды АгроМон до конца выбранной даты.',
+    before_training_cutoff:'Эта дата раньше окончания обучения. Архивная проверка начинается с прогноза на 01.01.2025.',
+    incomplete_day:'Прогноз можно рассчитать после завершения выбранного дня.',
+    outside_demo:'Без локальной выгрузки доступны даты расчёта с '+farmDate(forecast.demo_first)+' по '+farmDate(forecast.demo_last)+'.'
+  };
+  const sample=forecast.issue_date===forecast.demo_first?'':'<button type="button" class="btn btn-sm btn-secondary" '+
+    'data-act="farm-chart-date" data-date="'+esc(forecast.demo_first)+'">Открыть пример за '+farmDate(forecast.demo_first)+'</button>';
+  const source=forecast.source==='demo'?'Демоархив · сохранённые расчёты по выгрузке хозяйства':'Суточная выгрузка АгроМон · погода хозяйства';
+  return '<section class="card block farm-seasons" id="next-day-minimum" aria-labelledby="next-day-title">'+
+    '<h2 id="next-day-title">Минимальная температура на завтра</h2><p>'+source+'<br>Расчёт на конец '+farmDate(forecast.issue_date)+
+    ' · прогноз и факт за '+farmDate(forecast.target_date)+'</p>'+
+    '<dl class="farm-temperature-values">'+[
+      ['Прогноз модели',forecast.predicted_c],['Факт из выгрузки',forecast.observed_c],['Абсолютная ошибка',forecast.absolute_error_c]
+    ].map(([label,value])=>'<div><dt>'+label+'</dt><dd>'+degrees(value)+'</dd></div>').join('')+'</dl>'+
+    (forecast.status!=='ok'?'<p class="hint">'+reason[forecast.status]+'</p>':
+      forecast.observed_c==null?'<p class="hint">Полного факта за следующие сутки пока нет.</p>':'')+
+    '<p><strong>MAE модели '+degrees(quality.ridge.mae_c)+'</strong> · у правила «завтра как сегодня» '+degrees(quality.previous_day.mae_c)+
+    '</p><p class="hint">Средняя абсолютная ошибка за '+quality.ridge.days+' отложенных дней: '+farmDate(forecast.test_first)+
+    ' — '+farmDate(forecast.test_last)+'. Линейная модель Ridge использует погоду за семь завершившихся дней.</p>'+sample+'</section>';
+}
+
 function viewFarmToday(){
   const {data,error}=farmToday;
   let content='<div class="card block"><p role="status">'+(error?'Не удалось загрузить очередь. Обновите её при наличии связи.':'Загружаем погоду и севооборот…')+'</p></div>';
@@ -786,7 +812,7 @@ function viewFarmToday(){
       (error?'<p role="status">Не удалось обновить очередь. Ниже показан предыдущий расчёт.</p>':'')+
       (daily?'<p>Суточная погода АгроМон по <strong>'+farmDate(daily.last_date)+'</strong> · '+daily.days_in_window+' из '+data.window_days+' суток в окне. В последний день '+farmValue(daily.min_c)+'…'+farmValue(daily.max_c)+' °C, осадки '+farmValue(daily.rain_mm)+' мм.</p>':'<p>Суточная погода хозяйства за этот период недоступна.</p>')+
       '<p class="hint">Почасовой ERA5 '+(data.hourly_last_date?'по <strong>'+farmDate(data.hourly_last_date)+'</strong> включительно · '+data.hourly_days_in_window+' из '+data.window_days+' полных суток в окне':'недоступен')+'.</p>'+
-      '</section></div>'+farmWetNight(data)+'<p><a href="/workstation/leaf-wetness">Посмотреть архив окон осмотра по полю №4</a></p>'+
+      '</section></div>'+farmNextDayMinimum(data.next_day_minimum)+farmWetNight(data)+'<p><a href="/workstation/leaf-wetness">Посмотреть архив окон осмотра по полю №4</a></p>'+
       regional+farmWeatherTimeline(data.weather_timeline,data.date,data.min_date)+viewArchiveValidation(data)+
       (data.hourly_days_in_window?'<details class="card block farm-seasons farm-gap-group"><summary id="farm-weather-signals">Погодные сигналы по сектору · '+weatherSignals.length+'</summary><p class="hint">Погодная часть правил для озимых зерновых по ERA5. Оценка конкретного поля учитывает фазу и защиту посева.</p>'+
         (weatherSignals.length?'<ul class="farm-inspections">'+weatherSignals.map(signal=>'<li class="farm-inspection"><div class="farm-inspection-heading"><strong>'+farmDate(signal.date)+'</strong><span>'+esc(signal.disease)+'</span><b>'+(signal.full?'Погодный порог достигнут':'Близко к погодному порогу')+'</b></div><p>Влажные часы по ERA5: '+signal.wet_hours+' · средняя температура в эти часы '+farmValue(signal.mean_temp_c)+' °C</p></li>').join('')+'</ul>':'<p>За доступные полные сутки погодные условия не приблизились к порогам.</p>')+'</details>':'')+

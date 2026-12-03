@@ -66,6 +66,7 @@ def main():
         copy('web/workstation/'+filename)
     copy('config/field_risk_rules.json')
     copy('models/leaf-wetness-inrae.json')
+    copy('models/next-day-minimum.json')
     for name in ('station', 'station_extended', 'grid', 'seamless', 'test', 'night-duration', 'night-test', 'scouting'):
         copy(f'models/wetness-v2/{name}.json')
     for source in ('era5', 'seamless'):

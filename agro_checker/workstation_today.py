@@ -6,7 +6,7 @@ from . import archive_disease_validation
 from . import archive_inspections
 from . import farm_scouting as scout
 from . import field_risk as risk
-from . import night_wetness
+from . import next_day_minimum, night_wetness
 from . import sensor_siting
 from .field_store import stamp
 from .microzone_pilot import _farm_inputs, _sector_hours, measured_signals, regional_alerts
@@ -180,6 +180,8 @@ def today(directory, store, day=None):
     sector = {d: rows for d, rows in _sector_hours(directory).items() if d <= calendar_day}
     daily_dates = {date.fromisoformat(row[0]) for row in (data['weather'] or {}).get('rows', [])}
     available = {d for d in daily_dates | sector.keys() | _node_days(store, calendar_day) if d <= calendar_day}
+    if not data['weather']:
+        available.update(d for d in map(date.fromisoformat, next_day_minimum.load_model()['demo']) if d <= calendar_day)
     first_day = date(min(available, default=calendar_day).year, 1, 1)
     latest_day = max(available, default=calendar_day)
     day = day or latest_day
@@ -236,6 +238,7 @@ def today(directory, store, day=None):
             'window_start': window[0].isoformat(), 'window_days': len(window),
             'daily': daily, 'weather_timeline': timeline,
             'wet_night': night_wetness.sector_morning(day, night_archive),
+            'next_day_minimum': next_day_minimum.report(data['weather'], day, completed_through=calendar_day),
             'hourly_last_date': max((d.isoformat() for d in hourly if d.year == day.year), default=None),
             'hourly_days_in_window': sum(d in hourly for d in window),
             'weather_signals': weather_signals(window, hourly, rules),

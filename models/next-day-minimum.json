@@ -1,0 +1,173 @@
+{
+  "model": "Ridge",
+  "alpha": 1,
+  "input_channels": [
+    "Мин. температура, °C",
+    "Макс. температура, °C",
+    "Осадки, мм",
+    "Ср. относительная влажность воздуха, %",
+    "Макс. скорость ветра, м/с"
+  ],
+  "weights": [
+    0.3825211817227484,
+    0.5275659667300103,
+    -0.0472498242167956,
+    0.02677966535544764,
+    0.1104953917685518,
+    -0.056171019915673234,
+    -0.18772142390204558,
+    0.08589160703148263,
+    -0.003914526088314111,
+    -0.12822643238625264,
+    0.11880767617252218,
+    0.042750041074790315,
+    -0.022658699586765828,
+    0.003970348813931184,
+    0.1368812294856705,
+    -0.4878499211556858,
+    -1.3572416920553934
+  ],
+  "intercept": -4.529969094096263,
+  "export_sha256": "d155b014898b208b4f98d90c040bd263d1d2455100b6db04612279de9ca4de2c",
+  "train_days": 1454,
+  "train_through": "2024-12-31",
+  "last_export_date_excluded": "2026-11-12",
+  "test_first": "2025-01-01",
+  "test_last": "2026-11-11",
+  "test": {
+    "all": {
+      "ridge": {
+        "days": 680,
+        "mae_c": 1.5400630522842307,
+        "below_zero_days": 79,
+        "detected_below_zero": 67,
+        "missed_below_zero": 12,
+        "false_alerts": 19
+      },
+      "previous_day": {
+        "days": 680,
+        "mae_c": 1.8102941176470588,
+        "below_zero_days": 79,
+        "detected_below_zero": 62,
+        "missed_below_zero": 17,
+        "false_alerts": 18
+      },
+      "training_month_mean": {
+        "days": 680,
+        "mae_c": 3.0588518278952734,
+        "below_zero_days": 79,
+        "detected_below_zero": 24,
+        "missed_below_zero": 55,
+        "false_alerts": 38
+      }
+    },
+    "spring_march_to_may": {
+      "ridge": {
+        "days": 184,
+        "mae_c": 1.689032101125069,
+        "below_zero_days": 9,
+        "detected_below_zero": 6,
+        "missed_below_zero": 3,
+        "false_alerts": 4
+      },
+      "previous_day": {
+        "days": 184,
+        "mae_c": 1.858695652173913,
+        "below_zero_days": 9,
+        "detected_below_zero": 5,
+        "missed_below_zero": 4,
+        "false_alerts": 5
+      },
+      "training_month_mean": {
+        "days": 184,
+        "mae_c": 3.2996143057503513,
+        "below_zero_days": 9,
+        "detected_below_zero": 0,
+        "missed_below_zero": 9,
+        "false_alerts": 0
+      }
+    },
+    "2025": {
+      "ridge": {
+        "days": 365,
+        "mae_c": 1.5973010533122103,
+        "below_zero_days": 49,
+        "detected_below_zero": 42,
+        "missed_below_zero": 7,
+        "false_alerts": 12
+      },
+      "previous_day": {
+        "days": 365,
+        "mae_c": 1.8712328767123287,
+        "below_zero_days": 49,
+        "detected_below_zero": 39,
+        "missed_below_zero": 10,
+        "false_alerts": 10
+      },
+      "training_month_mean": {
+        "days": 365,
+        "mae_c": 3.233998342464784,
+        "below_zero_days": 49,
+        "detected_below_zero": 7,
+        "missed_below_zero": 42,
+        "false_alerts": 24
+      }
+    },
+    "2026": {
+      "ridge": {
+        "days": 315,
+        "mae_c": 1.473739654267683,
+        "below_zero_days": 30,
+        "detected_below_zero": 25,
+        "missed_below_zero": 5,
+        "false_alerts": 7
+      },
+      "previous_day": {
+        "days": 315,
+        "mae_c": 1.7396825396825397,
+        "below_zero_days": 30,
+        "detected_below_zero": 23,
+        "missed_below_zero": 7,
+        "false_alerts": 8
+      },
+      "training_month_mean": {
+        "days": 315,
+        "mae_c": 2.8559042792671114,
+        "below_zero_days": 30,
+        "detected_below_zero": 17,
+        "missed_below_zero": 13,
+        "false_alerts": 14
+      }
+    }
+  },
+  "demo": {
+    "2025-04-01": {
+      "predicted_c": 8.78,
+      "observed_c": 10.0
+    },
+    "2025-04-02": {
+      "predicted_c": 10.07,
+      "observed_c": 9.0
+    },
+    "2025-04-03": {
+      "predicted_c": 8.83,
+      "observed_c": 8.0
+    },
+    "2025-04-04": {
+      "predicted_c": 7.05,
+      "observed_c": 8.0
+    },
+    "2025-04-05": {
+      "predicted_c": 7.63,
+      "observed_c": 10.0
+    },
+    "2025-04-06": {
+      "predicted_c": 8.27,
+      "observed_c": 7.0
+    },
+    "2025-04-07": {
+      "predicted_c": 7.24,
+      "observed_c": 4.0
+    }
+  }
+}
