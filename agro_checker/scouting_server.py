@@ -1,6 +1,6 @@
 """Standalone loopback product server. Archive reads never call external services."""
 import argparse
-from datetime import date
+from datetime import date, datetime, timedelta
 import json
 from http.server import BaseHTTPRequestHandler
 from pathlib import Path
@@ -15,13 +15,14 @@ from . import sensor_siting as siting
 from . import scouting_field_context
 from . import workstation_today
 from . import archive_inspections
-from . import leaf_wetness_report, wetness_pilot
+from . import leaf_wetness_report, next_day_minimum, wetness_pilot
 from .scouting_field_context import DEFAULT_DIRECTORY, farm_seasons, field_context, operation_image
 from .field_store import FieldStore, encoded
 from .local_http import LocalHTTPServer
 from .pipeline import ROOT
 
 WORKSTATION_FILES = {
+    '/workstation/temperature-history.js': ('temperature-history.js', 'text/javascript; charset=utf-8'),
     '/workstation/wet-hours.js': ('wet-hours.js', 'text/javascript; charset=utf-8'),
     '/workstation/wetness-example.csv': ('wetness-example.csv', 'text/csv; charset=utf-8'),
     '/workstation/leaf-wetness.css': ('leaf-wetness.css', 'text/css; charset=utf-8'),
@@ -39,7 +40,7 @@ WORKSTATION_FILES = {
 FIELD20_API = '/api/workstation/field20'
 FIELD20_TRAINING_API = FIELD20_API + '/training'
 MICROZONE_API = '/api/workstation/microzones'
-WORKSTATION_API = {'/api/workstation/farm-seasons', '/api/workstation/today',
+WORKSTATION_API = {'/api/workstation/farm-seasons', '/api/workstation/today', '/api/workstation/temperature-history',
                    FIELD20_API + '/morning', FIELD20_TRAINING_API + '/morning', MICROZONE_API}
 FIELD20_WRITES = {prefix + action for prefix in (FIELD20_API, FIELD20_TRAINING_API)
                   for action in ('/issues', '/inspections')}
@@ -50,6 +51,9 @@ FARM_IMPORTS = {'/api/scouting/records/preview': risk.records_preview,
 
 
 def workstation_data(path, params, directory, store, token=None):
+    if path == '/api/workstation/temperature-history' and not params:
+        return next_day_minimum.history(farm_seasons(directory)['weather'],
+                                        completed_through=datetime.now(risk.MSK).date() - timedelta(days=1))
     if path == MICROZONE_API:
         from . import microzone_pilot
         if set(params) not in ({'fid'}, {'fid', 'date'}) or any(len(v) != 1 or not v[0] or len(v[0]) > 64 for v in params.values()):

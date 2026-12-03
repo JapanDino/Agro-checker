@@ -83,6 +83,15 @@ class WorkstationTest(unittest.TestCase):
         self.assertEqual(self.get('/scouting/inspections?field=R28')[0], 400)
         self.assertIn("frame-ancestors 'none'", self.get('/scouting')[2]['Content-Security-Policy'])
 
+    def test_temperature_history_demo_api(self):
+        status, body, _ = self.get('/api/workstation/temperature-history')
+        self.assertEqual(status, 200)
+        data = json.loads(body)
+        self.assertEqual((data['source'], len(data['days'])), ('demo', 7))
+        self.assertEqual(data['days'][0]['date'], '2025-04-02')
+        self.assertEqual(self.get('/workstation/temperature-history.js')[0], 200)
+        self.assertEqual(self.get('/api/workstation/temperature-history?unexpected=1')[0], 400)
+
     def test_local_farm_seasons_with_and_without_import(self):
         route = '/api/workstation/farm-seasons'
         status, body, headers = self.get(route)

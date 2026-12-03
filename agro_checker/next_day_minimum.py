@@ -61,20 +61,22 @@ def predict(model, x):
     return float(np.dot(model['weights'], x) + model['intercept'])
 
 
-def report(weather, issue_day, *, completed_through):
-    model = load_model()
+def _completed_rows(weather, needed=None):
+    if not weather:
+        return None
+    rows = daily_rows(weather, only_dates=needed)
+    rows.pop(weather.get('last_date'), None)  # May have been exported mid-day.
+    return rows
+
+
+def _day(model, rows, issue_day, completed_through):
     issue = issue_day.isoformat()
     target_day = issue_day + timedelta(days=1)
     target = target_day.isoformat()
     demo = model['demo']
-    predicted = observed = None
-    source = 'farm' if weather else 'demo'
+    predicted = observed = previous = None
     status = 'missing_weather'
-    if weather:
-        needed = {(target_day - timedelta(days=i)).isoformat() for i in range(8)}
-        rows = daily_rows(weather, only_dates=needed)
-        # The last day of the download may still have been in progress.
-        rows.pop(weather.get('last_date'), None)
+    if rows is not None:
         fact = rows.get(target)
         if target_day <= completed_through and fact is not None:
             observed = fact[0]
@@ -82,22 +84,56 @@ def report(weather, issue_day, *, completed_through):
         status = 'incomplete_day'
     elif issue < model['train_through']:
         status = 'before_training_cutoff'
-    elif weather:
+    elif rows is not None:
+        if issue in rows:
+            previous = rows[issue][0]
         x = features(rows, issue_day)
         if x is not None:
             predicted = predict(model, x)
             status = 'ok'
     elif issue in demo:
         predicted = demo[issue]['predicted_c']
+        previous = demo[issue]['previous_day_c']
         if target_day <= completed_through:
             observed = demo[issue]['observed_c']
         status = 'ok'
     else:
         status = 'outside_demo'
+    return predicted, observed, previous, status
+
+
+def report(weather, issue_day, *, completed_through):
+    model = load_model()
+    target = issue_day + timedelta(days=1)
+    needed = {(target - timedelta(days=i)).isoformat() for i in range(8)}
+    rows = _completed_rows(weather, needed)
+    predicted, observed, _, status = _day(model, rows, issue_day, completed_through)
+    demo = model['demo']
     return {
-        'issue_date': issue, 'target_date': target, 'source': source, 'status': status,
+        'issue_date': issue_day.isoformat(), 'target_date': target.isoformat(),
+        'source': 'farm' if weather else 'demo', 'status': status,
         'predicted_c': None if predicted is None else round(predicted, 2), 'observed_c': observed,
         'absolute_error_c': round(abs(predicted-observed), 2) if predicted is not None and observed is not None else None,
         'demo_first': min(demo), 'demo_last': max(demo),
         'test_first': model['test_first'], 'test_last': model['test_last'], 'quality': model['test']['all'],
     }
+
+
+def history(weather, *, completed_through):
+    """Return target dates after training, including gaps, for a paired archive comparison."""
+    model = load_model()
+    rows = _completed_rows(weather)
+    series = []
+    if rows is None:
+        targets = [date.fromisoformat(d) + timedelta(days=1) for d in model['demo']]
+    else:
+        targets = [date.fromisoformat(d) for d in rows]
+    if targets:
+        first = max(date.fromisoformat(model['test_first']), min(targets))
+        last = min(completed_through, max(targets))
+        for offset in range((last - first).days + 1):
+            target = first + timedelta(days=offset)
+            predicted, actual, previous, _ = _day(model, rows, target - timedelta(days=1), completed_through)
+            series.append({'date': target.isoformat(), 'predicted_c': predicted,
+                           'observed_c': actual, 'previous_day_c': previous})
+    return {'source': 'demo' if rows is None else 'farm', 'days': series}

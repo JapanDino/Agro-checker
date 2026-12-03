@@ -55,3 +55,25 @@ class NextDayMinimumTest(TestCase):
         self.assertIsNone(model.report(None, self.issue, completed_through=self.issue)['observed_c'])
         self.assertEqual(model.report(None, date(2025, 4, 8), completed_through=date(2025, 4, 10))['status'], 'outside_demo')
         self.assertEqual(model.report(self.data, date(2024, 7, 1), completed_through=self.cutoff)['status'], 'before_training_cutoff')
+
+    def test_demo_history_uses_target_dates_and_previous_observation(self):
+        days = model.history(None, completed_through=date(2025, 4, 8))['days']
+        self.assertEqual([d['date'] for d in days],
+                         [(self.issue + timedelta(days=n)).isoformat() for n in range(1, 8)])
+        for previous, current in zip(days, days[1:]):
+            self.assertEqual(current['previous_day_c'], previous['observed_c'])
+        self.assertAlmostEqual(sum(abs(d['predicted_c']-d['observed_c']) for d in days)/7, 1.563597, places=5)
+        self.assertAlmostEqual(sum(abs(d['previous_day_c']-d['observed_c']) for d in days)/7, 10/7)
+        self.assertEqual(model.history(None, completed_through=self.issue)['days'], [])
+
+    def test_history_keeps_gaps_without_substituting_older_weather(self):
+        self.data['rows'] = [r for r in self.data['rows'] if r[0] != '2025-04-02']
+        self.data['last_date'] = '2025-04-05'
+        days = {d['date']: d for d in model.history(self.data, completed_through=self.cutoff)['days']}
+        missing_target = days['2025-04-02']
+        self.assertEqual(missing_target['previous_day_c'], 5)
+        self.assertIsNotNone(missing_target['predicted_c'])
+        self.assertIsNone(missing_target['observed_c'])
+        self.assertEqual(days['2025-04-03'], {'date':'2025-04-03', 'predicted_c':None,
+                                             'observed_c':5, 'previous_day_c':None})
+        self.assertNotIn('2025-04-05', days)

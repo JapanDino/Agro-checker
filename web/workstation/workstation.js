@@ -780,7 +780,8 @@ function farmNextDayMinimum(forecast){
       forecast.observed_c==null?'<p class="hint">Полного факта за следующие сутки пока нет.</p>':'')+
     '<p><strong>MAE модели '+degrees(quality.ridge.mae_c)+'</strong> · у правила «завтра как сегодня» '+degrees(quality.previous_day.mae_c)+
     '</p><p class="hint">Средняя абсолютная ошибка за '+quality.ridge.days+' отложенных дней: '+farmDate(forecast.test_first)+
-    ' — '+farmDate(forecast.test_last)+'. Линейная модель Ridge использует погоду за семь завершившихся дней.</p>'+sample+'</section>';
+    ' — '+farmDate(forecast.test_last)+'. Линейная модель Ridge использует погоду за семь завершившихся дней.</p>'+sample+'</section>'+
+    '<temperature-history class="card block farm-seasons" data-target="'+esc(forecast.target_date)+'"></temperature-history>';
 }
 
 function viewFarmToday(){

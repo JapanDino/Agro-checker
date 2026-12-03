@@ -75,7 +75,8 @@ def fit(source):
     for target, predicted, observed in zip(test_dates, p, y):
         issue = target - timedelta(days=1)
         if DEMO_FIRST_ISSUE <= issue < DEMO_FIRST_ISSUE + timedelta(days=7):
-            demo[issue.isoformat()] = {'predicted_c': round(float(predicted), 2), 'observed_c': float(observed)}
+            demo[issue.isoformat()] = {'predicted_c': float(predicted), 'observed_c': float(observed),
+                                       'previous_day_c': rows[issue.isoformat()][0]}
     if len(demo) != 7:
         raise ValueError('Public demo week is incomplete')
     result['demo'] = demo

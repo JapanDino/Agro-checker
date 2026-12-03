@@ -231,6 +231,25 @@ h3{font:800 16px/1.3 var(--sans);letter-spacing:-.01em}
 .farm-temperature-values{display:flex;flex-wrap:wrap;gap:12px 36px;margin:12px 0 16px}
 .farm-temperature-values dt{font-size:.9rem;color:#586b5b}
 .farm-temperature-values dd{margin:2px 0 0;font-size:1.35rem;font-weight:650;font-variant-numeric:tabular-nums;color:var(--forest)}
+temperature-history{display:block;min-width:0}
+temperature-history .th-status,temperature-history .th-reading{color:#435748;font-size:.9rem}
+.th-controls,.th-legend{display:flex;align-items:center;flex-wrap:wrap;gap:8px 16px}
+.th-controls{margin:14px 0}
+.th-controls label{display:flex;align-items:center;gap:6px}
+.th-controls input{min-width:0;min-height:36px;padding:4px 8px;border:1px solid var(--line-strong);border-radius:var(--r-sm);font:inherit}
+.th-metrics{font-weight:650;font-variant-numeric:tabular-nums}
+.th-legend{list-style:none;padding:0;margin:14px 0 2px}
+.th-legend li{display:flex;align-items:center;gap:6px;font-size:.85rem}
+.th-legend li::before{content:"";width:24px;border-top:3px solid #254765}
+.th-legend .th-predicted_c::before{border-top:3px dashed #12804c}
+.th-legend .th-previous_day_c::before{border-top:3px dotted #ac5717}
+temperature-history canvas{display:block;width:100%;height:clamp(210px,25vw,300px)}
+temperature-history canvas:focus-visible{outline:2px solid var(--forest);outline-offset:2px}
+temperature-history details{margin-top:12px}
+.th-table{overflow:auto;max-height:320px;margin-top:8px}
+.th-table table{border-collapse:collapse;font-variant-numeric:tabular-nums}
+.th-table th,.th-table td{padding:5px 12px;border-bottom:1px solid var(--line);text-align:right}
+.th-table :is(th,td):first-child{text-align:left}
 .farm-overview .farm-seasons h2,.farm-overview .farm-chart-section h2{font-size:clamp(20px,1.65vw,26px);line-height:1.2;color:var(--forest)}
 .farm-briefing .queue-totals{display:flex;gap:12px 32px;margin-top:4px}
 .farm-briefing .queue-totals div{display:flex;flex-direction:column-reverse;align-items:start;gap:2px}
