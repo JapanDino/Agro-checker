@@ -1,0 +1,54 @@
+<section class="desk-lesson" aria-labelledby="lesson-heading">
+  <div class="desk-panel-top">
+    <h1 id="lesson-heading" tabindex="-1">Первый осмотр</h1>
+    <button class="desk-text-button" type="button" (click)="closed.emit()">Вернуться в кабинет</button>
+  </div>
+  @if (step() < 4) {
+    <div class="desk-lesson-progress">
+      <label for="lesson-progress">Шаг {{ step() }} из 3</label>
+      <progress id="lesson-progress" [value]="step()" max="3"></progress>
+    </div>
+  }
+  <div class="desk-lesson-panel">
+    @switch (step()) {
+      @case (1) {
+        <h2 id="lesson-step-title" tabindex="-1">Найдите поле</h2>
+        <p>Открывайте «Поля» и выбирайте участок по номеру. В учебном примере возьмём R11. У поля есть карта, даты снимков и записи осмотров.</p>
+        <p>Перед выездом взгляните на дату последнего пригодного снимка. Она показывает, когда спутник видел участок.</p>
+        <button type="button" class="desk-button desk-primary" (click)="go(2)">Понять графики</button>
+      }
+      @case (2) {
+        <h2 id="lesson-step-title" tabindex="-1">Что изменилось</h2>
+        <p>Зелёный график показывает зелёность посевов. Синий — показатель влаги в растениях. Своё наблюдение о почве внесите после осмотра.</p>
+        <fieldset class="desk-lesson-question">
+          <legend>Что означает пропуск на графике?</legend>
+          <label><input type="radio" name="lesson-gap" [checked]="answer() === 'gap'" (change)="answer.set('gap')">За эту дату нет данных</label>
+          <label><input type="radio" name="lesson-gap" [checked]="answer() === 'change'" (change)="answer.set('change')">Поле резко изменилось</label>
+        </fieldset>
+        <div class="desk-lesson-answer" role="status">
+          @switch (answer()) {
+            @case ('gap') { <p>Верно. Например, облака могут закрыть посевы.</p> }
+            @case ('change') { <p>Пропуск означает, что пригодного снимка за эту дату нет. Посмотрите соседние даты.</p> }
+          }
+        </div>
+        <button type="button" class="desk-button desk-primary" (click)="go(3)">К учебному осмотру</button>
+      }
+      @case (3) {
+        <h2 id="lesson-step-title" tabindex="-1">Запишите, что увидели</h2>
+        <p>Представьте, что на R11 вы заметили изменения и почва на ощупь сухая. Выберите эти ответы и посмотрите, какой следующий шаг предложит AgroPulse.</p>
+        <p>Завершите учебный осмотр и вернитесь сюда. Записи останутся в учебном режиме.</p>
+        <a class="desk-button desk-primary" href="/workstation/guided/?demo=1#lesson">Открыть учебный осмотр</a>
+      }
+      @default {
+        <h2 id="lesson-step-title" tabindex="-1">Учебный осмотр готов</h2>
+        <p>Теперь выберите своё поле. Подсказки помогут посмотреть снимки, решить, что проверить, и записать результат.</p>
+        <button type="button" class="desk-button desk-primary" (click)="fieldsOpened.emit()">Выбрать рабочее поле</button>
+      }
+    }
+    @if (step() > 1 && step() < 4) {
+      <button type="button" class="desk-text-button" (click)="go(step() - 1)">Предыдущий шаг</button>
+    } @else if (step() === 4) {
+      <button type="button" class="desk-text-button" (click)="go(1)">Пройти ещё раз</button>
+    }
+  </div>
+</section>

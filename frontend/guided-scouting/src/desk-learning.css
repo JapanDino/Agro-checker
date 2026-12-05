@@ -1,0 +1,19 @@
+.desk-lesson { max-inline-size: 48rem; }
+.desk-header-links { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 0 .9rem; }
+.desk-lesson-progress { display: grid; gap: .35rem; margin-block: .9rem; }
+.desk-lesson-progress label { color: var(--ink-2); font-size: .9rem; }
+.desk-lesson-progress progress { inline-size: min(100%, 14rem); block-size: .55rem; accent-color: var(--green); }
+.desk-lesson-panel { padding: clamp(1rem, 3vw, 1.75rem); background: var(--paper); border: 1px solid var(--line); border-radius: var(--radius); }
+.desk-lesson-panel p { margin-block: .75rem 0; }
+.desk-lesson-panel .desk-button { margin: 1rem .9rem 0 0; }
+.desk-lesson-question { max-inline-size: 32rem; min-inline-size: 0; margin: .9rem 0 0; padding: .55rem .8rem; border: 1px solid var(--line-strong); border-radius: var(--control-radius); }
+.desk-lesson-question label { display: flex; align-items: center; gap: .65rem; min-block-size: 44px; cursor: pointer; }
+.desk-lesson-question label + label { border-block-start: 1px solid var(--line); }
+.desk-lesson-answer:not(:empty) { color: var(--green-deep); }
+
+@media (max-width: 500px) {
+  .desk-lesson-panel { padding: 12px; }
+  .desk-lesson-panel .desk-button { inline-size: 100%; margin-inline-end: 0; padding-inline: 8px; }
+  .desk-lesson-question { padding-inline: 8px; }
+  .desk-lesson-question label { gap: 8px; }
+}

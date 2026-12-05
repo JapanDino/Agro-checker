@@ -3,8 +3,11 @@
 Screenshot fragments remain unconfirmed. Satellite maps describe the surface;
 neither the display rule nor user reports are an agronomic diagnosis/training set.
 """
-from datetime import datetime, date, timezone
-from functools import lru_cache
+from contextlib import contextmanager
+from contextvars import ContextVar
+from dataclasses import dataclass
+from datetime import datetime, date, timedelta, timezone
+from functools import lru_cache, wraps
 import hashlib
 import io
 import json
@@ -23,13 +26,17 @@ from .pipeline import ROOT
 from .field_store import digest, encoded, stamp
 from .land_inspections import photo_input, _blob
 from .farm_context_analysis import scenarios, masks, spectral_stats, metric
-from .sector_refresh import extend_archive
+from .sector_refresh import DIRECTORY as FROZEN_OBSERVATIONS, extend_archive
 
 D = ROOT/'data/farm-research/area-context'
 R = ROOT/'data/farm-research/reconstruction'
 STREAM = 'farm-scouting-01'
 TASK = 'farm_scouting_task'
 VISIT = 'farm_scouting_visit'
+VISIT_OUTCOMES = {
+    'observed_change': 'Изменения замечены', 'nothing_notable': 'Ничего существенного',
+    'unclear': 'Нужно уточнение', 'not_checked': 'Проверить участок не удалось',
+}
 TO_UTM = Transformer.from_crs(4326, 32637, always_xy=True)
 TO_GEO = Transformer.from_crs(32637, 4326, always_xy=True)
 
@@ -38,8 +45,41 @@ def sha(path):
     return hashlib.sha256(path.read_bytes()).hexdigest()
 
 
-@lru_cache(maxsize=1)
-def archive():
+@dataclass(eq=False, frozen=True)
+class ArchiveSnapshot:
+    data: tuple
+
+
+_active_archive = ContextVar('scouting_archive', default=None)
+
+
+@contextmanager
+def archive_scope(snapshot):
+    marker = _active_archive.set(snapshot)
+    try:
+        yield
+    finally:
+        _active_archive.reset(marker)
+
+
+def archive_cached(maxsize):
+    """Pin cached values to the loaded archive, including underlying raster paths."""
+    def decorate(function):
+        @lru_cache(maxsize=maxsize)
+        def cached(snapshot, *args, **kwargs):
+            return function(*args, **kwargs)
+
+        @wraps(function)
+        def scoped(*args, **kwargs):
+            return cached(_active_archive.get(), *args, **kwargs)
+
+        scoped.cache_clear = cached.cache_clear
+        scoped.cache_info = cached.cache_info
+        return scoped
+    return decorate
+
+
+def load_archive(observation_root=FROZEN_OBSERVATIONS):
     p = json.loads((D/'protocol.json').read_text(encoding='utf-8'))
     s = json.loads((D/'summary.json').read_text(encoding='utf-8'))
     geo = json.loads((R/'approximate-areas.geojson').read_text(encoding='utf-8'))
@@ -47,8 +87,18 @@ def archive():
         raise ValueError('Версия архива или контуров изменилась; требуется повторная проверка')
     scenes = json.loads((D/'satellite.json').read_text(encoding='utf-8'))['scenes']
     s['_scouting_version'] = sha(D/'summary.json')
-    p, s, sources = extend_archive(p, s, {v['id']: v for v in scenes})
+    p, s, sources = extend_archive(p, s, {v['id']: v for v in scenes}, root=observation_root)
     return p, s, {f['properties']['id']: f for f in geo['features']}, sources
+
+
+@lru_cache(maxsize=1)
+def _frozen_archive():
+    return load_archive()
+
+
+def archive():
+    snapshot = _active_archive.get()
+    return _frozen_archive() if snapshot is None else snapshot.data
 
 
 def fragment(fid):
@@ -65,7 +115,7 @@ def period_id(value):
     return value
 
 
-@lru_cache(maxsize=8)
+@archive_cached(maxsize=8)
 def raster(scene_id):
     source = archive()[3].get(scene_id)
     if not source or source['status'] != 'ready':
@@ -103,7 +153,7 @@ def overview():
             'model_training_enabled': False, 'version': s['_scouting_version']}
 
 
-@lru_cache(maxsize=64)
+@archive_cached(maxsize=64)
 def detail(fid, period, before=None, after=None):
     p, item, geo, poly = fragment(fid);period_id(period)
     rows = [v for v in item['history'] if v['period'] == period]
@@ -223,23 +273,31 @@ def _text(value, limit, label, optional=False):
     return value.strip()
 
 
-def _append(store, kind, raw, payload, now, blobs=()):
+def _append(store, kind, raw, payload, now, blobs=(), *, connection=None):
+    if connection is None:
+        with store.connect() as connection:
+            connection.execute('BEGIN IMMEDIATE')
+            return _append(store, kind, raw, payload, now, blobs, connection=connection)
     key = raw.get('request_id')
     if not isinstance(key,str) or not re.fullmatch('[a-f0-9]{32}',key):raise ValueError('Обновите форму перед сохранением')
     h = digest(raw)
-    with store.connect() as c:
-        c.execute('BEGIN IMMEDIATE')
-        for rowkey,body in c.execute('SELECT id,payload FROM events WHERE kind=? AND profile_id=?',(kind,STREAM)):
-            old = json.loads(body)
-            if old['request_id'] == key:
-                if old['request_sha256'] != h:raise ValueError('Этот запрос уже сохранён с другим содержимым')
-                return next(v for v in store.records(kind,STREAM) if v['id'] == rowkey)
-        for folder,blobkey,suffix,content in blobs:_blob(store.directory/folder,blobkey,suffix,content)
-        payload.update(request_id=key,request_sha256=h,schema_version=1,automatic_diagnosis=None,model_training_eligible=False,forecast_scoring_eligible=False)
-        return store.append(kind,STREAM,payload,now,c)
+    for rowkey,body in connection.execute('SELECT id,payload FROM events WHERE kind=? AND profile_id=?',(kind,STREAM)):
+        old = json.loads(body)
+        if old['request_id'] == key:
+            if old['request_sha256'] != h:raise ValueError('Этот запрос уже сохранён с другим содержимым')
+            return next(v for v in store.records(kind, STREAM, connection=connection) if v['id'] == rowkey)
+    for folder,blobkey,suffix,content in blobs:_blob(store.directory/folder,blobkey,suffix,content)
+    payload.update(request_id=key,request_sha256=h,schema_version=1,automatic_diagnosis=None,model_training_eligible=False,forecast_scoring_eligible=False)
+    return store.append(kind,STREAM,payload,now,connection)
 
 
-def save_task(store, raw, now=None, boundaries=None, directory=None):
+def _field_anchor(location):
+    return {**location, 'id': location['fragment'] + '-field',
+            'scope': 'field', 'source': 'field_anchor_not_observation'}
+
+
+def save_task(store, raw, now=None, boundaries=None, directory=None, *,
+              connection=None, field_scope=False, radar_check=None):
     now = now or datetime.now(timezone.utc)
     common = {'request_id', 'fragment', 'actor', 'planned_date', 'objective'}
     manual = isinstance(raw, dict) and raw.get('source') == 'manual'
@@ -248,8 +306,11 @@ def save_task(store, raw, now=None, boundaries=None, directory=None):
         fields.add('microzone')
     if not isinstance(raw, dict) or set(raw) != common | fields:
         raise ValueError('Проверьте место, основание и описание задачи')
+    if radar_check is not None and (not manual or not field_scope or raw['fragment'] != 'R11'
+                                    or raw['coordinates'] is not None or 'microzone' in raw):
+        raise ValueError('Парный замер доступен для участка R11')
     if 'microzone' in raw:
-        previous = next((row for row in store.records(TASK, STREAM)
+        previous = next((row for row in store.records(TASK, STREAM, connection=connection)
                          if row['payload'].get('request_id') == raw['request_id']), None)
         if previous:
             if previous['payload']['request_sha256'] != digest(raw):
@@ -281,6 +342,8 @@ def save_task(store, raw, now=None, boundaries=None, directory=None):
             loc = location(raw['fragment'], x, y, polygon=polygon)
             loc.update(latitude=latitude, longitude=longitude, utm_x=x, utm_y=y,
                        source='manual_point_not_measured_gps')
+        if field_scope:
+            loc = _field_anchor(loc)
         payload = {'place': loc, 'actor': actor, 'planned_date': planned, 'objective': objective,
                    'evidence': None, 'period': None, 'metric': None, 'place_evidence': None,
                    'purpose': 'human_task_without_satellite_basis', 'confirmed_boundary': False}
@@ -290,26 +353,70 @@ def save_task(store, raw, now=None, boundaries=None, directory=None):
                 from .scouting_field_context import DEFAULT_DIRECTORY
                 directory = DEFAULT_DIRECTORY
             payload['microzone_trial'] = inspection_case(directory, store, raw['fragment'], raw['microzone'], coordinates, now)
-        return _append(store, TASK, raw, payload, now)
+        if radar_check is not None:
+            payload.update(radar_check=radar_check, purpose='human_paired_radar_field_check')
+            raw = {**raw, 'radar_check': radar_check}
+        return _append(store, TASK, raw, payload, now, connection=connection)
     if raw['metric'] not in ['ndvi','ndmi']:raise ValueError('Выберите индекс')
     d = detail(raw['fragment'],raw['period'],raw['before'],raw['after'])
     if not d['pair'] or raw['version'] != d['pair']['version']:raise ValueError('Архив обновлён. Повторите выбор места')
     loc = d['default_location'] if raw['relative'] is None else location(raw['fragment'],relative=raw['relative'],crop=d['pair']['crop'])
+    if field_scope:
+        loc = _field_anchor(loc)
     payload = {'place':loc,'actor':actor,'planned_date':planned,'objective':objective,
                'evidence':d['pair'],'period':raw['period'],'metric':raw['metric'],
-               'place_evidence':window_comparison(loc['id'],raw['before'],raw['after']),
+               'place_evidence':None if field_scope else window_comparison(loc['id'],raw['before'],raw['after']),
                'purpose':'human_task_from_archive_not_current_alert','confirmed_boundary':False}
-    return _append(store,TASK,raw,payload,now)
+    return _append(store,TASK,raw,payload,now,connection=connection)
 
 
-def save_visit(store, raw, now=None, *, training=False):
+def _observed_location(raw):
+    required = {'latitude', 'longitude', 'source'}
+    if not isinstance(raw, dict) or raw.keys() not in (required, required | {'accuracy_m'}):
+        raise ValueError('Проверьте координаты осмотра')
+    for coordinate, limit in (('latitude', 90), ('longitude', 180)):
+        value = raw[coordinate]
+        if type(value) not in (int, float) or not -limit <= value <= limit:
+            raise ValueError('Укажите широту от −90 до 90 и долготу от −180 до 180')
+    if raw['source'] not in ('manual', 'device'):
+        raise ValueError('Укажите, как получены координаты осмотра')
+    if 'accuracy_m' in raw:
+        accuracy = raw['accuracy_m']
+        try:
+            valid = type(accuracy) in (int, float) and math.isfinite(accuracy) and accuracy >= 0
+        except OverflowError:
+            valid = False
+        if not valid:
+            raise ValueError('Укажите точность координат в метрах')
+    return raw.copy()
+
+
+def _paired_moisture(raw):
+    if not isinstance(raw, dict) or raw.keys() != {'depth_cm', 'point_a_pct', 'point_b_pct'}:
+        raise ValueError('Укажите общую глубину и влажность в обеих точках')
+    depth = raw['depth_cm']
+    if type(depth) not in (int, float) or not 0 < depth <= 100:
+        raise ValueError('Укажите глубину измерения больше 0 и не больше 100 см')
+    for key in ('point_a_pct', 'point_b_pct'):
+        value = raw[key]
+        if type(value) not in (int, float) or not 0 <= value <= 100:
+            raise ValueError('Укажите объёмную влажность от 0 до 100% для каждой точки')
+    return raw.copy()
+
+
+def save_visit(store, raw, now=None, *, training=False, connection=None, ground_moisture=None):
     now = now or datetime.now(timezone.utc)
     confirmation = 'training_visit_confirmed' if training else 'real_visit_confirmed'
-    if not isinstance(raw,dict) or set(raw) != {'request_id','task_id','actor','observed_at','notes','outcome','follow_up','photos',confirmation}:
+    required = {'request_id', 'task_id', 'actor', 'observed_at', 'notes', 'outcome', 'follow_up', 'photos', confirmation}
+    optional = {'observed_location', 'moisture_check'}
+    if not isinstance(raw, dict) or not required <= raw.keys() <= required | optional:
         raise ValueError('Заполните запись посещения')
+    if training and 'observed_location' in raw:
+        raise ValueError('Координаты устройства недоступны для учебного осмотра')
+    observed_location = _observed_location(raw['observed_location']) if 'observed_location' in raw else None
     if raw[confirmation] is not True:
         raise ValueError('Подтвердите запись учебного осмотра' if training else 'Подтвердите, что это реальное посещение')
-    task = next((v for v in store.records(TASK,STREAM) if v['id'] == raw['task_id']),None)
+    task = next((v for v in store.records(TASK, STREAM, connection=connection) if v['id'] == raw['task_id']),None)
     if not task:raise ValueError('Не найдена задача на осмотр')
     if bool(task['payload'].get('field20_morning_issue', {}).get('card', {}).get('training')) != training:
         raise ValueError('Назначение относится к другому журналу осмотров')
@@ -321,22 +428,41 @@ def save_visit(store, raw, now=None, *, training=False):
     case = task['payload'].get('microzone_trial')
     if case and when < stamp(case['planned_at']).replace(microsecond=0):
         raise ValueError('Укажите время осмотра после назначения задачи по сигналу')
-    if raw['outcome'] not in ['observed_change','nothing_notable','unclear','not_checked']:raise ValueError('Выберите результат посещения')
+    if not isinstance(raw['outcome'], str) or raw['outcome'] not in VISIT_OUTCOMES:
+        raise ValueError('Выберите результат посещения')
+    moisture = None
+    if 'moisture_check' in raw:
+        radar_check = task['payload'].get('radar_check')
+        if training or not radar_check:
+            raise ValueError('Парный замер можно сохранить в задаче радарного осмотра')
+        if raw['outcome'] == 'not_checked':
+            raise ValueError('Выберите результат осмотра, если влажность уже измерена')
+        if when.astimezone(timezone(timedelta(hours=3))).date() < date.fromisoformat(radar_check['afterDate']):
+            raise ValueError('Дата замера должна быть не раньше последней съёмки Sentinel‑1')
+        moisture = _paired_moisture(raw['moisture_check'])
+    notes = _text(raw['notes'], 10000, 'Запишите фактические наблюдения', optional=moisture is not None)
     if not isinstance(raw['photos'],list) or len(raw['photos']) > 3:raise ValueError('Можно приложить до трёх фотографий')
     photos = [photo_input(v) for v in raw['photos']]
     if len({p['id'] for p,b in photos}) != len(photos):raise ValueError('Одна фотография выбрана несколько раз')
     payload = {'task_id':task['id'],'place':task['payload']['place'],
                'actor':_text(raw['actor'],120,'Укажите автора осмотра'),
-               'observed_at_utc':when.isoformat(),'notes':_text(raw['notes'],10000,'Запишите фактические наблюдения'),
+               'observed_at_utc':when.isoformat(),'notes':notes,
                'outcome':raw['outcome'],'follow_up':_text(raw['follow_up'],2000,'Следующий шаг: до 2000 символов',True),
                'photos':[p for p,b in photos],'observation_source':'training_scenario' if training else 'manual_unverified_report',
                'retrospective_entry':when < stamp(task['recorded_at_utc']),
                'real_visit_confirmed':not training}
     if training:
         payload['training_visit_confirmed'] = True
+    if observed_location is not None:
+        payload['observed_location'] = observed_location
+    if moisture is not None:
+        payload['moisture_check'] = moisture
+    if ground_moisture is not None:
+        payload['ground_moisture'] = ground_moisture
     if case:
         payload['microzone_disease'] = case['disease_name']
-    return _append(store,VISIT,raw,payload,now,[('farm-scouting-media',p['id'],'.bin',b) for p,b in photos])
+    return _append(store,VISIT,raw,payload,now,[('farm-scouting-media',p['id'],'.bin',b) for p,b in photos],
+                   connection=connection)
 
 
 def saved_photo(store, key, photo_id):
@@ -344,11 +470,13 @@ def saved_photo(store, key, photo_id):
     photo = next((p for p in visit['payload']['photos'] if p['id'] == photo_id),None) if visit else None
     if not photo or not re.fullmatch('[a-f0-9]{64}',photo_id):raise KeyError('Нет такой фотографии')
     path = store.directory/'farm-scouting-media'/(photo_id+'.bin')
-    if sha(path) != photo['sha256']:raise ValueError('Фотография не прошла проверку целостности')
-    return path.read_bytes(),photo['mime']
+    data = path.read_bytes()
+    if hashlib.sha256(data).hexdigest() != photo['sha256']:
+        raise ValueError('Фотография не прошла проверку целостности')
+    return data, photo['mime']
 
 
-@lru_cache(maxsize=128)
+@archive_cached(maxsize=128)
 def cell_indices(place_id):
     match = re.fullmatch(r'(R\d{2})-(\d+)-(\d+)',place_id or '')
     if not match:raise ValueError('Неизвестное место')
@@ -379,7 +507,7 @@ def window_comparison(place_id,before,after):
     return result
 
 
-@lru_cache(maxsize=32)
+@archive_cached(maxsize=32)
 def place_series(place_id):
     fid,ix=cell_indices(place_id);item=fragment(fid)[1]
     rows = []

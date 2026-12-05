@@ -1,0 +1,570 @@
+<div class="desk">
+  <a class="skip-link" href="#desk-main" (click)="skipToMain($event)">К содержимому</a>
+  <header class="desk-header">
+    <div class="desk-shell">
+      <div class="desk-brand-row">
+        <a class="desk-brand" href="/workstation/desk/" aria-label="AgroPulse, рабочий стол">
+          <svg xmlns="http://www.w3.org/2000/svg" aria-hidden="true" focusable="false" width="36" height="36" viewBox="0 0 42 42"><rect width="42" height="42" rx="13" fill="#1E9B4B"/><svg x="8.5" y="8.5" width="25" height="25" viewBox="0 0 32 32" fill="none" stroke="#FFFFFF" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M7 25V15M16 25V10M25 25V16"/><path d="M7 15C2 14 3 7 3 7s7 0 7 5c0 2-3 3-3 3ZM16 10c-1-6 6-8 6-8s3 7-3 9M25 16c-4-3-2-8-2-8s7 2 6 6c-1 2-4 2-4 2Z"/><path d="M4 28h24"/></svg></svg>
+          <span>AgroPulse</span>
+        </a>
+        <div class="desk-header-links">
+          @if (!learning()) {
+            <a id="desk-learning-link" class="desk-tools" href="/workstation/desk/#obuchenie" (click)="openLesson($event)">Обучение</a>
+          }
+          <a class="desk-tools" href="/workstation/">Все инструменты</a>
+        </div>
+      </div>
+      @if (!learning()) {
+      <div class="desk-nav-row">
+      <div class="desk-tabs" role="tablist" aria-label="Разделы агронома">
+        @for (tab of tabs; track tab.id) {
+          <button type="button" role="tab" [id]="'desk-tab-' + tab.id"
+            [attr.aria-selected]="activeTab() === tab.id"
+            [attr.tabindex]="activeTab() === tab.id ? 0 : -1"
+            [attr.aria-controls]="'desk-panel-' + tab.id"
+            (click)="changeTab(tab.id)" (keydown)="handleTabKeys($event, tab.id)">
+            {{ tab.name }}
+            @if (tab.id === 'notices' && unread() > 0) {
+              <span class="desk-badge" [attr.aria-label]="'Свежие сигналы без отметки: ' + unread()">{{ unread() }}</span>
+            }
+          </button>
+        }
+      </div>
+        <label class="desk-mode" for="desk-mode">
+          Вид кабинета
+          <select id="desk-mode" [value]="mode()" (change)="modeChanged($event)">
+            @for (item of modes; track item.id) {
+              <option [value]="item.id" [selected]="mode() === item.id">{{ item.label }}</option>
+            }
+          </select>
+        </label>
+      </div>
+      }
+    </div>
+  </header>
+
+  <main class="desk-shell desk-main" id="desk-main" tabindex="-1">
+    @if (learning()) {
+      <agro-desk-learning (closed)="closeLesson()" (fieldsOpened)="closeLesson(true)" />
+    } @else {
+    <div id="desk-status" class="desk-status" tabindex="-1" role="status">
+      @if (loading()) {
+        <p class="desk-banner">Загружаем снимки и уведомления…</p>
+      } @else if (loadError()) {
+        <div class="desk-banner desk-error">
+          <p>{{ loadError() }}</p>
+          <button class="desk-button desk-secondary" type="button" (click)="retryLoad()">Повторить загрузку</button>
+        </div>
+      }
+    </div>
+
+    <section class="desk-panel" id="desk-panel-today" role="tabpanel" aria-labelledby="desk-tab-today"
+      [hidden]="activeTab() !== 'today'" tabindex="0">
+      @if (mode() === 'summary') {
+        <div class="desk-panel-top">
+          <h1>Сводка хозяйства</h1>
+          @if (fieldData() && !loadError()) {
+            <button class="desk-button desk-primary" id="desk-start-outing" type="button"
+              aria-controls="desk-outing" [attr.aria-expanded]="outingOpen()" (click)="startOuting()">Подготовить выезд</button>
+          }
+        </div>
+        @if (summary(); as overview) {
+          <dl class="desk-overview">
+            <div><dt>Открытые задания</dt><dd>{{ overview.openTasks }}</dd></div>
+            <div><dt>Записанные осмотры</dt><dd>{{ overview.inspections }}</dd></div>
+          </dl>
+          @if (!overview.farmContextAvailable) {
+            <p class="desk-summary-context">Данные хозяйства пока не загружены. <a href="/scouting#today?import=records">Загрузить таблицу</a></p>
+          }
+        }
+      } @else {
+      <h1>Что сделать сегодня</h1>
+      @if (fieldData() && !loadError()) {
+      <div class="desk-today">
+        <section class="desk-next" aria-labelledby="desk-next-title">
+          @if (fieldData()?.nextFromInspection; as next) {
+            <p class="desk-field-meta">{{ fieldData()?.field?.label }} · по записи от {{ dateLabel(next.date) }}</p>
+            <h2 id="desk-next-title">{{ next.action }}</h2>
+          } @else if (nextNotice(); as notice) {
+            <p class="desk-field-meta">{{ notice.fieldLabel }} · {{ noticeIsFresh(notice) ? 'свежий сигнал за' : 'сигнал из архива за' }} {{ dateLabel(notice.date) }}</p>
+            <h2 id="desk-next-title">{{ notice.action }}</h2>
+          } @else {
+            @if (fieldData(); as current) {
+              <p class="desk-field-meta">{{ current.field.label }}</p>
+            }
+            <h2 id="desk-next-title">Отметьте результат осмотра</h2>
+            <p>Выберите, что увидели в поле. Если заметили изменение, добавьте короткую заметку.</p>
+          }
+          <div class="desk-today-actions">
+            <button class="desk-button desk-primary" id="desk-start-outing" type="button"
+              aria-controls="desk-outing" [attr.aria-expanded]="outingOpen()" (click)="startOuting()">Подготовить выезд</button>
+            <a class="desk-text-link" [href]="guidedUrl()">Записать осмотр</a>
+          </div>
+          @if (fieldData()?.nextFromInspection?.reason ?? nextNotice()?.reason; as rationale) {
+            <details class="desk-next-reason">
+              <summary>Почему это предложено</summary>
+              <p>{{ rationale }}</p>
+              @if (!fieldData()?.nextFromInspection && nextNotice()?.comparisonUrl; as comparison) {
+                <a class="desk-text-link" [href]="comparison">Сравнить снимки</a>
+              }
+            </details>
+          }
+        </section>
+        <aside class="desk-summary" aria-labelledby="desk-source-title">
+          <h2 id="desk-source-title">Снимки поля</h2>
+          @if (latestFieldScene(); as latest) {
+            <p class="desk-last-date">Последний пригодный снимок<br><strong>{{ dateLabel(latest) }}</strong></p>
+            <p class="desk-muted">Sentinel‑2 · открытый архив Copernicus</p>
+          } @else if (!loading()) {
+            <p>Пригодных снимков пока нет.</p>
+          }
+          <ng-container [ngTemplateOutlet]="satelliteArchive" />
+          <button type="button" class="desk-text-button" (click)="openFieldCharts()">Посмотреть графики поля</button>
+          <button type="button" class="desk-text-button desk-plans-toggle" aria-controls="desk-plans-panel"
+            [attr.aria-expanded]="plansOpen()" (click)="togglePlans()">{{ plansOpen() ? 'Свернуть список выездов' : 'Посмотреть выезды' }}</button>
+          @if (mode() === 'extended') {
+            <a class="desk-text-link" [href]="journalUrl()">Полевой журнал</a>
+            <p class="desk-muted">Откройте журнал до выезда и дождитесь, пока задания сохранятся на устройстве.</p>
+          }
+        </aside>
+      </div>
+      }
+      }
+
+      <section id="desk-outing" class="desk-outing" [hidden]="!outingOpen()" aria-labelledby="desk-outing-title">
+        <div class="desk-outing-heading">
+          <h2 id="desk-outing-title" tabindex="-1">Подготовить выезд</h2>
+          <button class="desk-text-button" type="button" (click)="closeOuting()">Свернуть</button>
+        </div>
+        @if (outingPending() && !outingBusy()) {
+          <p>Для этого плана нет подтверждения. Повторите сохранение с теми же данными.</p>
+        } @else {
+          <p class="desk-muted">Выберите до трёх полей. Для каждого создадим отдельное задание.</p>
+        }
+        <form (submit)="saveOuting($event)">
+          <ol class="desk-outing-fields">
+            @for (field of outingFields(); track field.id) {
+              <li>
+                <div>
+                  <strong>{{ field.label }}</strong>
+                  @if (outingNotice(field.id); as notice) {
+                    <p>{{ notice.action }}</p>
+                    <small>{{ noticeIsFresh(notice) ? 'Свежий сигнал за' : 'Сигнал из архива за' }} {{ dateLabel(notice.date) }}</small>
+                    <details class="desk-outing-reason">
+                      <summary>Почему это поле</summary>
+                      <p>{{ notice.reason }}</p>
+                    </details>
+                  } @else if (pinnedOutingNoticeId(field.id)) {
+                    <p>Подробности выбранного спутникового сигнала сейчас недоступны.</p>
+                  } @else {
+                    <p>Сравните почву и растения в двух местах участка. Запишите, что заметили.</p>
+                  }
+                </div>
+                @if (!outingPending()) {
+                  <button class="desk-text-button" type="button" (click)="removeOutingField(field.id)"
+                    [attr.aria-label]="'Убрать ' + field.label + ' из выезда'">Убрать</button>
+                }
+              </li>
+            }
+          </ol>
+          @if (!outingPending() && outingFieldIds().length < 3 && outingOtherFields().length) {
+            <div class="desk-outing-add">
+              <label for="desk-outing-add-field">Добавить поле
+                <select id="desk-outing-add-field" [value]="outingCandidate()" (change)="setOutingCandidate($event)">
+                  <option value="">Выберите поле</option>
+                  @for (field of outingOtherFields(); track field.id) {
+                    <option [value]="field.id">{{ field.label }}</option>
+                  }
+                </select>
+              </label>
+              <button class="desk-button desk-secondary" type="button" [disabled]="!outingCandidate()"
+                (click)="addOutingField()">Добавить</button>
+            </div>
+          }
+          <div class="desk-outing-inputs">
+            <label for="desk-outing-date">Дата выезда
+              <input id="desk-outing-date" type="date" [min]="firstOutingDay()" [value]="outingDate()" (input)="setOutingDate($event)"
+                [readOnly]="!!outingPending()" required>
+              @if (outingDate()) { <small>{{ dateLabel(outingDate()) }}</small> }
+            </label>
+            <label for="desk-outing-actor">Кто составил план
+              <input id="desk-outing-actor" type="text" [value]="outingActor()" (input)="setOutingActor($event)"
+                [readOnly]="!!outingPending()" maxlength="120" autocomplete="name" required>
+            </label>
+          </div>
+          <button class="desk-button desk-primary" type="submit" [attr.aria-disabled]="outingBusy() || loading() ? 'true' : null">
+            {{ outingBusy() ? 'Сохраняем…' : outingPending() ? 'Повторить сохранение' : 'Сохранить план' }}
+          </button>
+          @if (outingError()) { <p class="desk-outing-error" role="alert">{{ outingError() }}</p> }
+        </form>
+      </section>
+
+      @if (savedOutingId()) {
+        <p class="desk-outing-saved" id="desk-outing-saved" tabindex="-1" role="status">План выезда сохранён.</p>
+      }
+      <div id="desk-plans-panel">
+      @if (mode() === 'summary' || plansOpen() || savedOutingId()) {
+        <section class="desk-plan-section" aria-labelledby="desk-plans-title">
+          <h2 id="desk-plans-title" tabindex="-1">{{ mode() === 'summary' || plansOpen() ? 'Планы выездов' : 'Задания на выезд' }}</h2>
+          @if (summaryLoading()) { <p role="status">Загружаем планы…</p> }
+          @if (summaryError()) {
+            <p role="status">Не удалось загрузить планы.</p>
+            <button type="button" class="desk-text-button" (click)="retrySummary()">Повторить загрузку планов</button>
+          } @else if (!summaryLoading()) {
+            @if (visiblePlans().length) {
+              <p class="desk-muted">Откройте задание до выезда, чтобы оно стало доступно без связи.</p>
+            }
+            @for (plan of visiblePlans(); track plan.id) {
+              <article class="desk-plan">
+                <h3>{{ plan.title }}</h3>
+                @if (plan.date) { <p>{{ dateLabel(plan.date) }}</p> }
+                <ul>
+                  @for (field of plan.fields; track field.taskId) {
+                    <li>
+                      <strong>{{ field.label }}</strong>
+                      <p>{{ field.action }}</p>
+                      @if (field.done) { <p>Выполнено</p> }
+                      @else { <a class="desk-text-link" [href]="field.inspectionUrl">Открыть задание {{ field.id }}</a> }
+                    </li>
+                  }
+                </ul>
+                @if (mode() !== 'simple' && plan.exportUrl) {
+                  <a class="desk-text-link" [href]="plan.exportUrl" download="план-выезда.json">Скачать план</a>
+                }
+              </article>
+            } @empty {
+              <p>{{ savedOutingId() ? 'Сохранённый план ещё не появился в списке.' : 'Выездов пока нет.' }}</p>
+            }
+          }
+        </section>
+      }
+      </div>
+    </section>
+
+    <section class="desk-panel" id="desk-panel-fields" role="tabpanel" aria-labelledby="desk-tab-fields"
+      [hidden]="activeTab() !== 'fields'" tabindex="0">
+      <div class="desk-panel-top">
+        <div>
+          <h1>Поля</h1>
+          <p>Сравните снимки, чтобы выбрать, что проверить на месте.</p>
+        </div>
+        @if (data(); as snapshot) {
+          <label class="desk-field-select" for="desk-field">
+            Поле
+            <select id="desk-field" [value]="selectedField()" (change)="fieldChanged($event)">
+              @for (field of snapshot.fields; track field.id) {
+                <option [value]="field.id" [selected]="field.id === selectedField()">{{ field.label }}</option>
+              }
+            </select>
+          </label>
+        }
+      </div>
+      @if (!loading() && !loadError()) {
+        @if (fieldData(); as snapshot) {
+          <div class="desk-passport-status" id="desk-passport-status" tabindex="-1" role="status">
+            @if (passportLoading()) { <p>Загружаем паспорт поля…</p> }
+            @else if (passportError()) { <p>Не удалось загрузить паспорт поля.</p> }
+          </div>
+          @if (passportError()) {
+            <button type="button" class="desk-text-button" (click)="retryPassport()">Повторить загрузку паспорта</button>
+          } @else if (passport(); as details) {
+            @if (details.fieldId === selectedField()) {
+              <section class="desk-passport" aria-labelledby="desk-passport-title">
+                <h2 id="desk-passport-title">Паспорт поля</h2>
+                <dl class="desk-passport-facts">
+                  <div><dt>Культура</dt><dd>{{ details.crop || 'Не указана' }}
+                    @if (details.crop && details.cropSource) { <small>{{ details.cropSource }}</small> }
+                  </dd></div>
+                  <div><dt>Площадь</dt><dd>
+                    @if (details.areaHa !== null) {
+                      {{ areaLabel(details.areaHa) }}
+                      @if (details.areaSource === 'approximate') { <small>приблизительно, по контуру</small> }
+                    } @else { Не указана }
+                  </dd></div>
+                  @if (mode() === 'extended') {
+                    <div><dt>Граница</dt><dd>{{ details.boundaryConfirmed ? 'Подтверждена' : 'Не подтверждена' }}</dd></div>
+                  }
+                </dl>
+                @if (!details.hasFarmContext) {
+                  <p class="desk-muted">Загрузите таблицу хозяйства, чтобы видеть культуры и обработки.</p>
+                  <a class="desk-text-link" href="/scouting#today?import=records">Загрузить таблицу</a>
+                }
+                <div class="desk-passport-next">
+                  <h3>Что проверить</h3>
+                  <p>{{ snapshot.nextFromInspection?.action || nextNotice()?.action || 'Во время планового осмотра отметьте видимые изменения.' }}</p>
+                  @if (snapshot.nextFromInspection; as next) {
+                    <p class="desk-muted">По записи от {{ dateLabel(next.date) }}</p>
+                  } @else if (nextNotice(); as notice) {
+                    <p class="desk-muted">По снимку от {{ dateLabel(notice.date) }}</p>
+                  }
+                  <a class="desk-text-link" [href]="guidedUrl()">Записать осмотр</a>
+                </div>
+                @if (selectedField() === 'R11') {
+                  <section class="desk-radar" aria-labelledby="desk-radar-title">
+                    <h4 id="desk-radar-title">Проверка влажности почвы</h4>
+                    @if (radarComparison(); as comparison) {
+                      <p class="desk-muted">Снимки Sentinel‑1 за {{ dateLabel(comparison.beforeDate) }} и {{ dateLabel(comparison.afterDate) }}</p>
+                      <p>На выезде измерьте влажность в двух точках на одинаковой глубине.</p>
+                      <button class="desk-button desk-secondary" id="desk-radar-start" type="button"
+                        [attr.aria-disabled]="radarLoading() || radarSaving() || radarLoadError() ? 'true' : null"
+                        (click)="openRadarInspection(comparison.id)">Открыть осмотр двух точек</button>
+                      <details class="desk-radar-details">
+                        <summary>Карта и координаты точек</summary>
+                        @if (comparison.imageUrl && failedRadarImage() !== comparison.id) {
+                          <img [src]="comparison.imageUrl" loading="lazy" alt="Обводка поля R11 с отмеченными точками A и B"
+                            (error)="failedRadarImage.set(comparison.id)">
+                          <p class="desk-muted">Цвет показывает, насколько изменился радарный сигнал. Влажность измерьте на месте.</p>
+                        }
+                        <ng-container [ngTemplateOutlet]="radarPoints" [ngTemplateOutletContext]="{ $implicit: comparison.points }" />
+                      </details>
+                    }
+                    <p class="desk-radar-status" id="desk-radar-status" role="status" tabindex="-1">
+                      @if (radarMessage()) { {{ radarMessage() }} }
+                      @else if (radarSaving()) { Открываем задание… }
+                      @else if (radarLoading()) { Загружаем сравнение снимков… }
+                      @else if (radarLoadError()) { Не удалось загрузить сравнение снимков. }
+                      @else if (!radarComparison()) { Подходящей пары снимков пока нет. }
+                    </p>
+                    @if (radarLoadError()) {
+                      <button type="button" class="desk-text-button" (click)="retryRadar()">Повторить загрузку снимков</button>
+                    }
+                  </section>
+                }
+                <details class="desk-passport-history" id="desk-field-history" [open]="mode() === 'extended' || historyLink">
+                  <summary>История поля</summary>
+                  <ul>
+                    @for (item of details.events; track item.detailUrl ?? $index) {
+                      <li><time [attr.datetime]="item.date">{{ dateLabel(item.date) }}</time>
+                        <strong>{{ item.title }}</strong>
+                        @if (item.result) { <p>{{ item.result }}</p> }
+                        @if (item.notes) { <p>{{ item.notes }}</p> }
+                        @if (item.observedLocation; as point) {
+                          <p class="desk-muted">Точка осмотра {{ point.latitude.toFixed(5) }}, {{ point.longitude.toFixed(5) }}
+                            · {{ point.source === 'device' ? 'по GPS' : 'отмечена вручную' }}</p>
+                        }
+                        @if (item.moistureCheck; as check) {
+                          <p><strong>Объёмная влажность почвы</strong> · на глубине {{ measurementLabel(check.depthCm) }} см<br>
+                            Точка A {{ measurementLabel(check.pointAPct) }} % · точка B {{ measurementLabel(check.pointBPct) }} %</p>
+                        }
+                        @if (item.radarCheck; as radar) {
+                          <details>
+                            <summary>Точки этого осмотра</summary>
+                            <p class="desk-muted">Снимки за {{ dateLabel(radar.beforeDate) }} и {{ dateLabel(radar.afterDate) }}</p>
+                            <ng-container [ngTemplateOutlet]="radarPoints" [ngTemplateOutletContext]="{ $implicit: radar.points }" />
+                          </details>
+                        }
+                        @for (photo of item.photos ?? []; track photo.url; let number = $index) {
+                          <p><a class="desk-text-link" [href]="photo.url" target="_blank" rel="noopener">Фото {{ number + 1 }} · {{ photo.name }}</a></p>
+                        }
+                      </li>
+                    } @empty { <li>Записей об осмотрах и обработках пока нет.</li> }
+                  </ul>
+                  <a class="desk-text-link" [href]="details.journalUrl">Полевой журнал</a>
+                </details>
+              </section>
+            }
+          }
+          <div class="desk-field-satellite">
+            <p class="desk-muted desk-field-source">Sentinel‑2 · открытый архив Copernicus.</p>
+            @if (latestFieldScene(); as latest) {
+              <p class="desk-muted">Последний пригодный снимок поля <strong>{{ dateLabel(latest) }}</strong></p>
+            }
+            <ng-container [ngTemplateOutlet]="satelliteArchive" />
+          </div>
+          <div class="desk-charts" id="desk-field-charts" role="region" aria-label="Спутниковые графики поля" tabindex="-1">
+            @for (metric of metrics; track metric.id) {
+              <figure class="desk-chart" [class.desk-chart-moisture]="metric.id === 'ndmi'">
+                <figcaption>
+                  <h2>{{ metric.title }}</h2>
+                  <p class="desk-muted">{{ metric.description }}.</p>
+                </figcaption>
+                @if (charts()[metric.id]; as chart) {
+                  <div class="desk-chart-latest">
+                    <strong>{{ indexLabel(chart.latest.value) }}</strong>
+                    <span>{{ dateLabel(chart.latest.date) }}</span>
+                  </div>
+                  <div class="desk-plot-frame">
+                    <div class="desk-plot-scale" aria-hidden="true">
+                      @for (tick of chart.ticks; track $index) { <span>{{ tick.label }}</span> }
+                    </div>
+                    <svg class="desk-plot" role="img" [attr.aria-label]="metric.title + ' с ' + dateLabel(chart.firstDate) + ' по ' + dateLabel(chart.lastDate)"
+                      viewBox="48 3 498 132" preserveAspectRatio="none">
+                      @for (tick of chart.ticks; track $index) {
+                        <line x1="54" x2="540" [attr.y1]="tick.y" [attr.y2]="tick.y" class="desk-plot-grid" />
+                      }
+                      @for (path of chart.paths; track $index) {
+                        <polyline class="desk-plot-line" [attr.points]="path" />
+                      }
+                      @for (point of chart.points; track $index) {
+                        <circle [attr.cx]="point.x" [attr.cy]="point.y"
+                          [attr.r]="point.date === chart.latest.date ? 4 : 2.25" class="desk-plot-point" />
+                      }
+                    </svg>
+                  </div>
+                  <div class="desk-chart-dates">
+                    <span>{{ dateLabel(chart.firstDate) }}</span>
+                    @if (chart.lastDate !== chart.firstDate) { <span>{{ dateLabel(chart.lastDate) }}</span> }
+                  </div>
+                } @else {
+                  <p class="desk-chart-empty">Пригодных значений пока нет.</p>
+                }
+              </figure>
+            }
+          </div>
+          <p class="desk-muted desk-chart-context">Пропуски означают, что на этих датах пригодных снимков нет. Влажность почвы проверяют на месте.</p>
+          <div class="desk-field-links"><a class="desk-text-link" [href]="mapUrl()">Открыть карту поля</a></div>
+          @if (snapshot.series.length) {
+            <details class="desk-data-table">
+              <summary>Посмотреть значения по датам</summary>
+              <div class="desk-table-scroll" role="region" aria-label="Таблица значений по датам" tabindex="0">
+              <table>
+                <caption class="visually-hidden">Значения спутниковых показателей</caption>
+                <thead><tr><th scope="col">Дата</th><th scope="col" aria-label="Зелёность посевов, NDVI">NDVI</th><th scope="col" aria-label="Влага в растениях, NDMI">NDMI</th></tr></thead>
+                <tbody>
+                  @for (item of snapshot.series; track item.date) {
+                    <tr>
+                      <th scope="row"><time [attr.datetime]="item.date" [attr.aria-label]="dateLabel(item.date)">{{ shortDateLabel(item.date) }}</time></th>
+                      <td [class.desk-index-number]="item.ndvi !== null">{{ indexLabel(item.ndvi) }}</td>
+                      <td [class.desk-index-number]="item.ndmi !== null">{{ indexLabel(item.ndmi) }}</td>
+                    </tr>
+                  }
+                </tbody>
+              </table>
+              </div>
+            </details>
+          }
+        }
+      }
+    </section>
+
+    <section class="desk-panel" id="desk-panel-record" role="tabpanel" aria-labelledby="desk-tab-record"
+      [hidden]="activeTab() !== 'record'" tabindex="0">
+      <h1>Внести данные</h1>
+      <div class="desk-record">
+        <section class="desk-record-main" aria-labelledby="desk-record-title">
+          <h2 id="desk-record-title">Осмотр поля</h2>
+          <p>{{ fieldData()?.field?.label || selectedField() }}. Отметьте, что увидели. Дату и время подставим, имя нужно для журнала.</p>
+          <a class="desk-button desk-primary" [href]="guidedUrl()">Записать осмотр</a>
+        </section>
+        <div class="desk-record-other">
+          <section aria-labelledby="desk-training-title">
+            <h2 id="desk-training-title">Попробовать перед выездом</h2>
+            <p>Посмотрите снимки R11 и заполните учебный осмотр. Ответы останутся в учебном режиме.</p>
+            <a class="desk-button desk-secondary" href="/workstation/desk/#obuchenie" (click)="openLesson($event)">Попробовать на примере</a>
+          </section>
+          <section aria-labelledby="desk-import-title">
+            <h2 id="desk-import-title">Добавить таблицу из хозяйства</h2>
+            <p>Подготовьте таблицу культур, фаз и обработок.</p>
+            <a class="desk-text-link" href="/scouting#today?import=records">Загрузить таблицу</a>
+          </section>
+        </div>
+      </div>
+    </section>
+
+    <section class="desk-panel" id="desk-panel-notices" role="tabpanel" aria-labelledby="desk-tab-notices"
+      [hidden]="activeTab() !== 'notices'" tabindex="0">
+      <h1>Уведомления</h1>
+      <p class="desk-muted desk-notice-intro">Сигналы со снимков помогают выбрать, что проверить. После осмотра отметьте результат.</p>
+      <p class="desk-notice-update" role="status">{{ noticeUpdate() }}</p>
+      <p class="desk-notice-update" id="desk-radar-notice-status" role="status" tabindex="-1">
+        @if (radarNoticeMessage()) { {{ radarNoticeMessage() }} }
+        @else if (radarSaving()) { Открываем задание… }
+      </p>
+      @if (radarNotice(); as notice) {
+        <article class="desk-notice desk-radar-notice" aria-labelledby="desk-radar-notice-title">
+          <div class="desk-notice-meta">
+            <p class="desk-muted">Участок R11 · Sentinel‑1</p>
+            <span class="desk-notice-status" [class.desk-notice-open]="!notice.read">{{ notice.read ? 'Открыто' : 'Свежий сигнал' }}</span>
+          </div>
+          <h2 id="desk-radar-notice-title">Проверьте влажность в двух точках</h2>
+          <p class="desk-muted">Снимки за {{ dateLabel(notice.beforeDate) }} и {{ dateLabel(notice.afterDate) }}</p>
+          <p>Радарные снимки помогли выбрать точки. Измерьте влажность почвы на одинаковой глубине.</p>
+          <button class="desk-button desk-secondary" id="desk-radar-notice-start" type="button"
+            [attr.aria-disabled]="radarSaving() || !fieldData() ? 'true' : null"
+            (click)="openRadarInspection(notice.comparisonId, 'notice')">Открыть осмотр двух точек</button>
+          <details class="desk-radar-details">
+            <summary>Координаты точек</summary>
+            <ng-container [ngTemplateOutlet]="radarPoints" [ngTemplateOutletContext]="{ $implicit: notice.points }" />
+          </details>
+        </article>
+      }
+      @if (notices().length) {
+        <ul class="desk-notices">
+          @for (notice of notices(); track notice.id) {
+            <li>
+              <article class="desk-notice">
+                <div class="desk-notice-meta">
+                  <p class="desk-muted">{{ notice.fieldLabel }} · {{ dateLabel(notice.date) }}
+                    @if (noticeIsFresh(notice)) { <span class="desk-notice-fresh">Свежий сигнал</span> }
+                    @else { <span class="desk-notice-archived">Архивный сигнал</span> }
+                  </p>
+                  <span class="desk-notice-status" role="status" [class.desk-notice-open]="notice.feedback === null">
+                    {{ feedbackSaving().has(notice.id) ? 'Сохраняем…' : feedbackLabel(notice.feedback) }}
+                  </span>
+                </div>
+                <h2>{{ notice.title }}</h2>
+                <p class="desk-notice-next"><strong>{{ notice.action }}</strong></p>
+                <details class="desk-notice-evidence" [open]="mode() === 'extended'">
+                  <summary>Почему пришёл сигнал</summary>
+                  <p>{{ notice.reason }}</p>
+                  @if (notice.comparisonUrl; as comparison) {
+                    <a class="desk-text-link" [href]="comparison">Сравнить снимки</a>
+                  }
+                </details>
+                <a class="desk-text-link" [href]="guidedUrl(notice.fieldId)">Открыть осмотр</a>
+                <div class="desk-feedback" role="group" [attr.aria-label]="'Отметка по полю ' + notice.fieldLabel">
+                  @for (choice of feedbackChoices; track choice.id) {
+                    <button class="desk-feedback-button" type="button"
+                      [attr.aria-pressed]="notice.feedback === choice.id"
+                      [attr.aria-disabled]="feedbackSaving().has(notice.id) || noticeNeedsRefresh() ? 'true' : null"
+                      (click)="saveFeedback(notice, choice.id)">{{ choice.label }}</button>
+                  }
+                </div>
+                @if (feedbackErrors()[notice.id]; as error) {
+                  <p class="desk-feedback-error" role="alert">{{ error }}</p>
+                }
+              </article>
+            </li>
+          }
+        </ul>
+      } @else if (!loading() && !loadError() && !radarNotice()) {
+        <p class="desk-empty">Уведомлений пока нет.</p>
+      }
+    </section>
+    }
+  </main>
+</div>
+
+<ng-template #radarPoints let-points>
+  <dl class="desk-radar-points">
+    @for (point of points; track point.id) {
+      <div><dt>Точка {{ point.id }}</dt>
+        <dd>Широта {{ point.latitude.toFixed(5) }} · долгота {{ point.longitude.toFixed(5) }}</dd></div>
+    }
+  </dl>
+</ng-template>
+
+<ng-template #satelliteArchive>
+  <div class="desk-archive">
+    <p class="desk-archive-status" role="status">{{ satelliteStatusText() }}</p>
+    <details [open]="mode() === 'extended'">
+      <summary>Обновление снимков</summary>
+      @if (satellite()?.latestSceneAt; as latest) {
+        <p>Последняя съёмка сектора {{ dateLabel(latest) }}</p>
+      }
+      @if (satellite()?.state === 'ready' && satellite()?.message; as message) {
+        <p>{{ message }}</p>
+      }
+      @if (radarArchiveText(); as radarStatus) {
+        <p>{{ radarStatus }}</p>
+      }
+      <p>Облака и качество снимка могут мешать оценке выбранного поля.</p>
+      <button class="desk-text-button" type="button"
+        [attr.aria-disabled]="!satelliteUnavailable() && satelliteRefreshDisabled() ? 'true' : null"
+        (click)="requestSatelliteRefresh()">
+        {{ satelliteUnavailable() ? 'Повторить запрос статуса' : 'Проверить снимки' }}
+      </button>
+      <p class="desk-archive-error" role="status">{{ satelliteRequestError() }}</p>
+    </details>
+  </div>
+</ng-template>

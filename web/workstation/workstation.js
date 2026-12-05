@@ -331,9 +331,9 @@ function openFieldJournal(fid,site,record){
   if(site||record||fieldJournalFrame.getAttribute('src')!==url)fieldJournalFrame.src=url;
   else fieldJournalFrame.contentWindow?.dispatchEvent(new Event('focus'));
 }
-function fieldJournalLink(fid,label='Задачи и осмотры хозяйства'){
+function fieldJournalLink(fid,label='Задачи и осмотры хозяйства',variant='primary'){
   if(S.demo||location.protocol==='file:')return '';
-  return '<button type="button" class="btn btn-primary" data-act="field-journal"'+(fid?' data-field="'+esc(fid)+'"':'')+'>'+esc(label)+'</button>';
+  return '<button type="button" class="btn btn-'+variant+'" data-act="field-journal"'+(fid?' data-field="'+esc(fid)+'"':'')+'>'+esc(label)+'</button>';
 }
 function renderRail(){
   const training=isTrainingMorning();
@@ -520,6 +520,7 @@ function tipFor(i){
 
 /* ═════════ Today ═════════ */
 const farmToday={data:null,date:'',request:0,error:false,parcel:null};
+const guidedScoutingAvailable=document.querySelector('meta[name="agropulse-guided-scouting"][content="available"]')!==null;
 const sensorDesk={fid:'R27',fields:null,data:null,bundle:null,map:null,selected:null,error:false,request:0,pilot:null,pilotDate:null,linkedZone:null};
 const farmStatus={risk:'Риск',check:'Проверить',normal:'Без сигнала',no_data:'Недостаточно данных',no_rules:'Нет правил для культуры'};
 
@@ -822,7 +823,7 @@ function viewFarmToday(){
         '<p><a class="btn btn-sm btn-secondary" href="/scouting#today">Открыть учёт хозяйства и загрузку данных узлов</a></p></section>':'');
   }
   if(error && !data)content+='<field-outlook class="card block farm-seasons"></field-outlook>';
-  return '<section class="view farm-overview" aria-labelledby="h-farm-today"><div class="head"><h1 id="h-farm-today">Обзор хозяйства</h1><div class="acts">'+fieldJournalLink(null,'Журнал осмотров')+
+  return '<section class="view farm-overview" aria-labelledby="h-farm-today"><div class="head"><h1 id="h-farm-today">Обзор хозяйства</h1><div class="acts">'+(guidedScoutingAvailable?'<a class="btn btn-primary" href="/workstation/desk/">Кабинет агронома</a><a class="btn btn-secondary" href="/workstation/guided/">Простой осмотр</a>':'')+fieldJournalLink(null,'Журнал осмотров',guidedScoutingAvailable?'secondary':'primary')+
     '<button type="button" class="btn btn-secondary" data-act="refresh-farm-today">Обновить</button><button type="button" class="btn btn-ghost farm-sources-link" data-nav="data" aria-label="Источники данных" title="Источники данных">'+icon('data')+'<span>Источники данных</span></button></div></div>'+content+
     '<p><a href="'+field20Href+'">Утренний обход поля №20</a></p></section>';
 }

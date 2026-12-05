@@ -1,7 +1,7 @@
 """Local append-only field pilot: profile, screened measurements, frozen issues and decision journal."""
 
 from collections import Counter
-from contextlib import contextmanager
+from contextlib import contextmanager, nullcontext
 from datetime import date, datetime, timedelta, timezone
 import csv
 import hashlib
@@ -151,14 +151,15 @@ class FieldStore:
         else: connection.execute("INSERT INTO events(id,kind,profile_id,recorded_at_utc,payload,sha256) VALUES(?,?,?,?,?,?)", row)
         return {"id": key, "kind": kind, "profile_id": profile_id, "recorded_at_utc": now.isoformat(), "payload": payload, "sha256": row[-1]}
 
-    def records(self, kind=None, profile_id=None):
+    def records(self, kind=None, profile_id=None, *, connection=None):
         query = "SELECT id,kind,profile_id,recorded_at_utc,payload,sha256 FROM events"
         terms, values = [], []
         if kind: terms.append("kind=?"); values.append(kind)
         if profile_id: terms.append("profile_id=?"); values.append(profile_id)
         if terms: query += " WHERE "+" AND ".join(terms)
         query += " ORDER BY seq"
-        with self.connect() as c: rows = c.execute(query, values).fetchall()
+        with (self.connect() if connection is None else nullcontext(connection)) as c:
+            rows = c.execute(query, values).fetchall()
         result = []
         for key, k, p, when, body, h in rows:
             if hashlib.sha256(body.encode()).hexdigest() != h: raise ValueError("Нарушена контрольная сумма журнала")

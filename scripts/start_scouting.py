@@ -14,6 +14,10 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--port', type=int, default=8770)
     parser.add_argument('--directory', type=Path, default=ROOT / 'data/commission-journal')
+    parser.add_argument('--satellite-root', type=Path)
+    parser.add_argument('--satellite-refresh-seconds', type=int, default=0,
+                        help='Auto-refresh interval for configured Sentinel sources. 0 disables it.')
+    parser.add_argument('--radar-root', type=Path)
     parser.add_argument('--check-only', action='store_true')
     parser.add_argument('--no-install', action='store_true')
     args = parser.parse_args()
@@ -21,6 +25,9 @@ def main():
         raise RuntimeError('Use Python 3.13. On Windows: py -3.13 scripts/start_scouting.py')
     if not 1 <= args.port <= 65535:
         raise RuntimeError('Port must be between 1 and 65535')
+    if args.satellite_refresh_seconds < 0 or (args.satellite_refresh_seconds
+            and args.satellite_root is None and args.radar_root is None):
+        parser.error('--satellite-refresh-seconds requires --satellite-root or --radar-root and a positive interval')
     env = ROOT / '.venv'
     python = env / ('Scripts/python.exe' if os.name == 'nt' else 'bin/python')
     if not python.is_file():
@@ -48,9 +55,15 @@ def main():
         return
     print(f'Open http://127.0.0.1:{args.port}/scouting', flush=True)
     print(f'Local journal: {args.directory.resolve()}', flush=True)
-    subprocess.run([str(python), '-X', 'utf8', '-m', 'agro_checker.scouting_server',
-                    '--port', str(args.port), '--directory', str(args.directory.resolve())],
-                   cwd=ROOT, check=True)
+    command = [str(python), '-X', 'utf8', '-m', 'agro_checker.scouting_server',
+               '--port', str(args.port), '--directory', str(args.directory.resolve())]
+    if args.satellite_root is not None:
+        command.extend(['--satellite-root', str(args.satellite_root.resolve())])
+    if args.radar_root is not None:
+        command.extend(['--radar-root', str(args.radar_root.resolve())])
+    if args.satellite_refresh_seconds:
+        command.extend(['--satellite-refresh-seconds', str(args.satellite_refresh_seconds)])
+    subprocess.run(command, cwd=ROOT, check=True)
 
 
 if __name__ == '__main__':

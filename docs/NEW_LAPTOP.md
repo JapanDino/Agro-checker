@@ -4,6 +4,8 @@
 сохранённые исследовательские модели, результаты экспериментов и 92 архива
 индексов Sentinel-2, необходимые для работы `/scouting`.
 
+Если вы продолжаете разработку нового кабинета агронома, используйте [ветку интерфейса и инструкцию по сборке Angular](../web/workstation/README.md#запуск-кабинета-из-git).
+
 ## Windows: первый запуск
 
 [Открыть интерактивный пример в браузере без установки](https://htmlpreview.github.io/?https://raw.githubusercontent.com/JapanDino/Agro-checker/608696fadeccfeab982fc0eff732273e6c8bae8f/outputs/grid-final/AgroPulse-field-outlook.html). Это архивный выпуск для жюри. Свежие выпуски получает полная версия рабочего места.

@@ -1,0 +1,276 @@
+<a class="skip-link" href="#content" (click)="skipToContent($event)">К форме осмотра</a>
+
+<header class="masthead">
+  <div class="shell masthead-inner">
+    <a class="brand" href="/workstation/" aria-label="AgroPulse, рабочее место">
+      <svg xmlns="http://www.w3.org/2000/svg" aria-hidden="true" focusable="false" width="36" height="36" viewBox="0 0 42 42"><rect width="42" height="42" rx="13" fill="#1E9B4B"/><svg x="8.5" y="8.5" width="25" height="25" viewBox="0 0 32 32" fill="none" stroke="#FFFFFF" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M7 25V15M16 25V10M25 25V16"/><path d="M7 15C2 14 3 7 3 7s7 0 7 5c0 2-3 3-3 3ZM16 10c-1-6 6-8 6-8s3 7-3 9M25 16c-4-3-2-8-2-8s7 2 6 6c-1 2-4 2-4 2Z"/><path d="M4 28h24"/></svg></svg>
+      <span>AgroPulse</span>
+    </a>
+    <a class="back-link" [href]="deskUrl()">{{ lessonDemo ? 'Вернуться к обучению' : 'Кабинет агронома' }}</a>
+  </div>
+</header>
+
+<main id="content" class="shell" tabindex="-1">
+  <div class="intro">
+    <div>
+      <h1>Простой осмотр</h1>
+      <p>{{ demoLaunch
+        ? 'Посмотрите архивные снимки поля R11 и попробуйте заполнить осмотр.'
+        : 'Выберите поле, посмотрите снимки и отметьте, что увидели на месте.' }}</p>
+    </div>
+    @if (!demoLaunch) {
+      <label class="training-toggle">
+        <input type="checkbox" [checked]="training()" (change)="setTraining($event)" [disabled]="busy()">
+        Режим обучения
+      </label>
+    }
+  </div>
+
+  @if (training()) {
+    <aside class="notice training-notice">
+      <strong>Учебный осмотр</strong>
+      <p>Снимки поля R11 реальные. Ваши ответы останутся в учебном режиме.</p>
+    </aside>
+  }
+
+  <div class="board">
+    <section class="surface observations" aria-labelledby="observation-title">
+      <h2 id="observation-title" tabindex="-1"><span class="step" aria-hidden="true">1</span> Поле и снимки</h2>
+
+      @if (view(); as fieldView) {
+        @if (training()) {
+          <p class="field-caption">Поле</p>
+          <p id="exercise-field" class="training-field" tabindex="-1">{{ fieldView.field.label }}</p>
+        } @else {
+          <label for="field">Поле</label>
+          <select id="field" [value]="selectedField()" (change)="fieldChanged($event)"
+            [disabled]="busy() || !!pending()">
+            @for (field of fieldView.fields; track field.id) {
+              <option [value]="field.id" [selected]="field.id === selectedField()">{{ field.label }}</option>
+            }
+          </select>
+        }
+      }
+
+      @if (fieldLoading()) {
+        <p class="notice status" role="status">Загружаем поле и снимки…</p>
+      } @else if (fieldLoadError()) {
+        <div class="notice error" role="alert">
+          <p>{{ fieldLoadError() }}</p>
+          <button type="button" class="secondary" (click)="retryField($event)">Повторить загрузку</button>
+        </div>
+      } @else if (view()) {
+        @let selected = view()!;
+        @if (selected.satellite; as satellite) {
+          <div class="evidence">
+            <p class="source">Sentinel‑2 · открытые данные Copernicus</p>
+            <h3>{{ moistureHeadline(satellite) }}</h3>
+            <p class="dates">{{ dateLabel(satellite.beforeDate) }} — {{ dateLabel(satellite.afterDate) }}</p>
+            @if (!training()) {
+              <p class="hint">Сравнение снимков Sentinel‑2. Состояние почвы можно уточнить в поле.</p>
+            } @else {
+              <p class="hint">Снимки помогают выбрать, что проверить. Состояние почвы вы отмечаете сами.</p>
+            }
+            <details>
+              <summary>Подробнее о сравнении</summary>
+              <dl>
+                <div><dt>Изменение индекса влаги растений (NDMI)</dt><dd>{{ indexLabel(satellite.ndmiDelta) }}</dd></div>
+                <div><dt>Изменение зелёности растений (NDVI)</dt><dd>{{ indexLabel(satellite.ndviDelta) }}</dd></div>
+                @if (satellite.coveragePercent !== null) {
+                  <div><dt>Поле видно на обеих датах</dt><dd>{{ coverageLabel(satellite.coveragePercent) }} %</dd></div>
+                }
+              </dl>
+              @if (satellite.imageUrl; as imageUrl) {
+                @if (imageError()) {
+                  <p class="hint">Изображение недоступно. Даты и значения сравнения показаны выше.</p>
+                } @else {
+                  <figure>
+                    <img class="satellite-image" [src]="imageUrl" (error)="imageError.set(true)" loading="lazy"
+                      [alt]="'Карта сравнения снимков для поля ' + selected.field.label">
+                    <figcaption class="hint">Зелёный — индекс влаги вырос, красный — снизился. Бежевый — почти без изменений. Серая клетка — недостаточно данных для сравнения.</figcaption>
+                  </figure>
+                }
+              }
+            </details>
+          </div>
+        } @else {
+          <div class="notice no-evidence">
+            <h3>Снимки пока нельзя сравнить</h3>
+            <p>{{ selected.unavailableReason || 'Для этого поля нет пригодной пары снимков.' }}</p>
+            <p>Можно заполнить осмотр по своим наблюдениям.</p>
+          </div>
+        }
+      }
+    </section>
+
+    <section class="surface inspection" aria-labelledby="inspection-title">
+      <h2 id="inspection-title"><span class="step" aria-hidden="true">2</span> Результат осмотра</h2>
+
+      @if ((!training() && saved()) || (training() && practiced())) {
+        @if (training()) {
+          <div id="training-success" class="notice success" role="status" tabindex="-1">
+            <strong>Учебный осмотр завершён</strong>
+            <p>Отметки остались в учебном режиме.</p>
+            @if (lessonDemo) { <a [href]="deskUrl()">Закончить урок</a> }
+          </div>
+        } @else if (saved(); as result) {
+          <div id="save-success" class="notice success" role="status" tabindex="-1">
+            <strong>Осмотр сохранён</strong>
+            <p>{{ result.field }}. Запись добавлена в журнал хозяйства.</p>
+            <a [href]="journalUrl(result.fieldId)">Открыть журнал осмотров</a>
+          </div>
+        }
+        <ng-container [ngTemplateOutlet]="adviceCard" />
+        <button type="button" class="secondary" (click)="startAgain()">
+          {{ training() ? 'Пройти ещё раз' : 'Отметить ещё один осмотр' }}
+        </button>
+      } @else if (!training() && !liveField()) {
+        <p class="hint">Форма откроется после загрузки поля.</p>
+      } @else {
+        <form novalidate (submit)="save($event)">
+          <fieldset class="form-fields" [disabled]="formLocked()">
+            <legend class="visually-hidden">Данные осмотра</legend>
+            <fieldset class="outcomes">
+              <legend>Что увидели на поле?</legend>
+              @if (training()) {
+                <p class="hint">Выберите один итог. Например, «Заметил изменения», если часть посевов выглядит иначе.</p>
+              }
+              @if (hasOutcomeError()) {
+                <p id="outcome-error" class="inline-error">Выберите итог осмотра.</p>
+              }
+              <div class="outcome-grid">
+                @for (option of outcomeOptions; track option.value; let first = $first) {
+                  <label class="choice" [class.selected]="draft().outcome === option.value">
+                    <input type="radio" name="outcome" required [value]="option.value" [id]="first ? 'first-outcome' : option.value"
+                      [checked]="draft().outcome === option.value" (change)="selectOutcome(option.value)"
+                      [attr.aria-invalid]="hasOutcomeError() ? 'true' : null"
+                      [attr.aria-describedby]="hasOutcomeError() ? 'outcome-error' : null">
+                    {{ option.label }}
+                  </label>
+                }
+              </div>
+            </fieldset>
+
+            @if (draft().outcome !== 'not_checked') {
+              <div class="input-group">
+                <label for="ground">Почва на ощупь <span class="optional">Необязательно</span></label>
+                @if (training()) {
+                  <p class="hint" id="ground-hint">Представьте, какой была почва при осмотре. Эта отметка хранится отдельно от снимка.</p>
+                }
+                <select id="ground" [value]="draft().groundMoisture ?? ''" (change)="groundChanged($event)"
+                  [attr.aria-describedby]="training() ? 'ground-hint' : null">
+                  <option value="" [selected]="!draft().groundMoisture">Не проверял</option>
+                  <option value="dry" [selected]="draft().groundMoisture === 'dry'">Сухая</option>
+                  <option value="normal" [selected]="draft().groundMoisture === 'normal'">Обычная</option>
+                  <option value="wet" [selected]="draft().groundMoisture === 'wet'">Мокрая</option>
+                </select>
+              </div>
+            }
+
+            <div class="input-group">
+              <label for="notes">{{ training() ? 'Учебная заметка' : 'Заметка для журнала' }} <span class="optional">Необязательно</span></label>
+              <p class="hint" id="note-hint">
+                {{ draft().outcome === 'not_checked' ? 'Например, после дождя не проехать.' : 'Например, у края поля почва сухая.' }}
+              </p>
+              <textarea id="notes" rows="2" maxlength="1000" aria-describedby="note-hint"
+                [value]="draft().notes" (input)="setDraft({notes: value($event)})"></textarea>
+            </div>
+
+            @if (!training()) {
+              <div class="identity-row">
+              <div class="input-group">
+                <label for="actor">{{ draft().outcome === 'not_checked' ? 'Кто оставляет отметку' : 'Кто осматривал' }}</label>
+                @if (hasActorError()) {
+                  <p id="actor-error" class="inline-error">Укажите имя для журнала.</p>
+                } @else {
+                  <p id="actor-hint" class="hint">Имя будет видно в журнале.</p>
+                }
+                <input id="actor" type="text" maxlength="100" autocomplete="name" [value]="draft().actor"
+                  (input)="setDraft({actor: value($event)})" required
+                  [attr.aria-invalid]="hasActorError() ? 'true' : null"
+                  [attr.aria-describedby]="hasActorError() ? 'actor-error' : 'actor-hint'">
+              </div>
+              <div class="input-group">
+                <label for="observed-at">Когда осматривали</label>
+                @if (hasDateError()) {
+                  <p id="date-error" class="inline-error">Укажите прошедшие дату и время.</p>
+                } @else {
+                  <p id="date-hint" class="hint">{{ localDateLabel(draft().observedLocal) }}</p>
+                }
+                <input id="observed-at" type="datetime-local" required [value]="draft().observedLocal"
+                  (input)="setDraft({observedLocal: value($event)})"
+                  [attr.aria-invalid]="hasDateError() ? 'true' : null"
+                  [attr.aria-describedby]="hasDateError() ? 'date-error' : 'date-hint'">
+              </div>
+              </div>
+            }
+          </fieldset>
+
+          <ng-container [ngTemplateOutlet]="adviceCard" />
+
+          @if (!training()) {
+            <div class="confirmation">
+              <label for="visit-confirmed">
+                <input id="visit-confirmed" type="checkbox" required [disabled]="formLocked()"
+                  [checked]="draft().confirmed" (change)="setDraft({confirmed: checked($event)})"
+                  [attr.aria-invalid]="hasConfirmationError() ? 'true' : null"
+                  [attr.aria-describedby]="hasConfirmationError() ? 'confirm-error' : null">
+                {{ draft().outcome === 'not_checked'
+                  ? 'Подтверждаю, что поле не удалось осмотреть'
+                  : 'Подтверждаю, что это реальный осмотр' }}
+              </label>
+              @if (hasConfirmationError()) {
+                <p id="confirm-error" class="inline-error">Подтвердите запись для журнала.</p>
+              }
+            </div>
+          }
+
+          @if (!training() && saveError()) {
+            <div id="save-error" class="notice error" role="alert" tabindex="-1">
+              <p>{{ saveError() }}</p>
+            </div>
+          }
+          @if (!training() && pending() && !busy()) {
+            <button type="button" class="primary" (click)="retrySave()">Повторить сохранение</button>
+          } @else {
+            <button type="submit" class="primary" [disabled]="formLocked()">
+              {{ training() ? 'Завершить учебный осмотр' : (busy() ? 'Сохраняем…' : 'Сохранить в журнал') }}
+            </button>
+          }
+        </form>
+      }
+    </section>
+  </div>
+</main>
+
+<ng-template #adviceCard>
+  <section class="advice" aria-labelledby="advice-title">
+    <h3 id="advice-title" tabindex="-1">Что проверить дальше</h3>
+    @let currentAdvice = adviceState();
+    <div role="status" aria-atomic="true">
+      @switch (currentAdvice.status) {
+        @case ('loading') {
+          <p>Подбираем следующий шаг…</p>
+        }
+        @case ('ready') {
+          <p class="advice-action">{{ currentAdvice.value.action }}</p>
+          <p>{{ currentAdvice.value.explanation }}</p>
+        }
+        @case ('stale') {
+          <p>Снимки обновились. Загрузите их снова для уточнения подсказки.</p>
+        }
+        @case ('error') {
+          <p>Расчёт пока недоступен. При объезде сравните состояние растений и почвы с соседним участком.</p>
+        }
+        @default {
+          <p>Расчёт пока недоступен. При объезде сравните состояние растений и почвы с соседним участком.</p>
+        }
+      }
+    </div>
+    @if (currentAdvice.status === 'error' || currentAdvice.status === 'stale') {
+      <button type="button" class="secondary advice-retry" (click)="retryAdvice($event)">
+        {{ currentAdvice.status === 'stale' ? 'Обновить снимки' : 'Повторить расчёт' }}
+      </button>
+    }
+  </section>
+</ng-template>

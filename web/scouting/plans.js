@@ -17,6 +17,7 @@ window.ScoutingPlans={create({api,getData,onRefresh,onOpenTask,onChange,onNotice
     return kind+' · '+issue.zone_name+' · '+day(issue.signal_date+'T12:00:00+03:00');
   }
   function placeDescription(payload){
+    if(payload.place.scope==='field')return 'Ориентир на карте поля. Место наблюдения не указано.';
     if(payload.evidence)return 'Архив Sentinel-2 · окно 60 м внутри приблизительной обводки';
     const field=getData().farm_fields?.find(item=>item.id===payload.place.fragment);
     return field?'Поле № '+field.field+' · точка на карте контура АгроМон':'Точка на карте для ручного осмотра';
@@ -80,7 +81,7 @@ window.ScoutingPlans={create({api,getData,onRefresh,onOpenTask,onChange,onNotice
   }
   $('download-plan-json').addEventListener('click',()=>{if(report)download(JSON.stringify(report,null,2),'application/json;charset=utf-8','json');});
   $('download-plan-geojson').addEventListener('click',()=>{
-    if(!report)return;const features=report.tasks.map((t,i)=>{const p=t.payload;return {type:'Feature',geometry:{type:'Point',coordinates:[p.place.longitude,p.place.latitude]},properties:{order:i+1,place_id:p.place.id,task_id:t.id,objective:p.objective,before:p.evidence?.before.at??null,after:p.evidence?.after.at??null,confirmed_boundary:false,measured_gps:false,route_optimized:false}};});
+    if(!report)return;const features=report.tasks.map((t,i)=>{const p=t.payload;return {type:'Feature',geometry:{type:'Point',coordinates:[p.place.longitude,p.place.latitude]},properties:{order:i+1,place_id:p.place.id,observation_scope:p.place.scope??'point',task_id:t.id,objective:p.objective,before:p.evidence?.before.at??null,after:p.evidence?.after.at??null,confirmed_boundary:false,measured_gps:false,route_optimized:false}};});
     download(JSON.stringify({type:'FeatureCollection',features},null,2),'application/geo+json;charset=utf-8','geojson');
   });
   $('download-plan-html').addEventListener('click',()=>{

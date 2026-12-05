@@ -1,9 +1,12 @@
 'use strict';
 
+importScripts('/scouting/visit-drafts.js');
+
 const prefix = 'agropulse-scouting-';
-const cacheName = prefix + '10';
+const cacheName = prefix + '15';
 const shell = '/scouting';
 const pages = [shell, '/scouting/inspections', '/workstation/'];
+const visits = self.ScoutingVisitDrafts;
 const assets = [
   'app.js', 'map.js', 'plans.js', 'drafts.js', 'visit-drafts.js', 'review-card.js', 'design.js', 'shell.js', 'shell.css',
   'pulse.js', 'showcase.js', 'today.js', 'pulse.css', 'pulse-screens.css',
@@ -19,7 +22,7 @@ const assets = [
 ]);
 
 self.addEventListener('install', event => {
-  event.waitUntil(caches.open(cacheName).then(cache => cache.addAll([...pages, ...assets])));
+  event.waitUntil(caches.open(cacheName).then(cache => cache.addAll([...pages, ...assets])).then(() => self.skipWaiting()));
 });
 
 self.addEventListener('activate', event => {
@@ -28,6 +31,43 @@ self.addEventListener('activate', event => {
       if (name.startsWith(prefix) && name !== cacheName) await caches.delete(name);
     }
     await self.clients.claim();
+  })());
+});
+
+async function publishVisitStatus(exclude) {
+  const windows = await self.clients.matchAll({type: 'window', includeUncontrolled: true});
+  for (const client of windows) {
+    if (client.id !== exclude) client.postMessage(visits.syncMessage);
+  }
+}
+
+self.addEventListener('message', event => {
+  if (event.data === visits.syncMessage) event.waitUntil(publishVisitStatus(event.source?.id));
+});
+
+self.addEventListener('sync', event => {
+  if (event.tag !== visits.syncTag) return;
+  event.waitUntil((async () => {
+    const pending = (await visits.list()).filter(draft => draft.queued);
+    if (!pending.length) return;
+    const state = await visits.getJournal();
+    let changed = false;
+    try {
+      for (const draft of pending) {
+        try {
+          await visits.deliver(draft, state);
+          changed = await visits.acknowledge(draft) || changed;
+        } catch (error) {
+          if (!visits.needsCorrection(error)) throw error;
+          changed = await visits.reject(draft, error.message) || changed;
+        }
+      }
+    } finally {
+      if (changed) {
+        await visits.saveWorkspace(state).catch(() => {});
+        await publishVisitStatus();
+      }
+    }
   })());
 });
 

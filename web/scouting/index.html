@@ -36,7 +36,8 @@
   <div id="workspace" hidden>
   <button id="back-to-inspections" type="button" class="secondary" hidden>← К задачам и осмотрам</button>
   <section id="field-offline" class="card field-offline" aria-label="Осмотры на устройстве">
-    <p id="field-offline-status" role="status"></p>
+    <p id="field-offline-status" role="status" tabindex="-1"></p>
+    <a id="field-offline-history" class="text-button" hidden>История поля</a>
     <button id="sync-visits" type="button" class="secondary" hidden>Отправить осмотры</button>
     <div id="field-draft-list"></div>
   </section>
@@ -149,7 +150,107 @@
   <div id="mobile-action" class="mobile-action" hidden><div><strong id="mobile-action-title"></strong><span id="mobile-action-note"></span></div><button id="mobile-primary" class="primary"></button></div>
   <footer><span>Onlyfarms · прототип для совместной проверки с агрономом</span><div><a href="/api/scouting/export" id="export-journal" download="onlyfarms-scouting-journal.json">Задачи и посещения · JSON</a><a href="/scouting/about">Источники и неопределённость ↗</a><button type="button" id="footer-capabilities" class="text-button">Возможности сервиса</button></div></footer>
 </main>
-<dialog id="visit-dialog" aria-labelledby="visit-dialog-title"><form id="visit-form"><div class="dialog-heading"><div><p class="eyebrow">ФАКТИЧЕСКОЕ ПОСЕЩЕНИЕ</p><h2 id="visit-dialog-title">Что вы увидели на месте?</h2></div><button type="button" id="close-visit" class="close-button" aria-label="Закрыть форму">×</button></div><div id="visit-preview-note" class="preview-note" hidden>Просмотр для демонстрации · сохранение отключено. Реальный результат и фото добавляются только после посещения.</div><p id="visit-place-label" class="muted"></p><div class="two-fields"><label>Кто проводил осмотр<input id="visit-actor" required maxlength="120" autocomplete="name"></label><label>Дата и время · Москва<input id="visit-time" required type="datetime-local" min="2000-01-01T00:00"></label></div><button id="visit-now" type="button" class="text-button">Подставить текущее время</button><label>Результат<select id="visit-outcome" required><option value="">Выберите результат</option><option value="observed_change">Есть изменения, описанные в заметке</option><option value="nothing_notable">Ничего существенного не замечено</option><option value="unclear">Причина или результат пока неясны</option><option value="not_checked">Проверить место не удалось</option></select></label><label>Что увидели на месте<textarea id="visit-notes" required rows="4" maxlength="10000" placeholder="Что вы действительно увидели? Отделяйте наблюдение от предположения."></textarea></label><label>Следующий шаг <span class="optional">необязательно</span><textarea id="visit-follow-up" rows="2" maxlength="2000" placeholder="Что проверить повторно и когда?"></textarea></label><label class="photo-upload">Фото с осмотра <span class="optional">до 3 файлов, по 5 МБ · JPEG, PNG, WebP</span><input id="visit-photos" type="file" multiple accept="image/jpeg,image/png,image/webp"></label><div id="photo-preview" class="photo-preview"></div><label class="confirmation"><input id="visit-confirm" type="checkbox" required> Подтверждаю: это запись реального посещения, а не пример для демонстрации.</label><p class="form-note">Авторство, дата и GPS фото автоматически не подтверждаются. Запись не используется для обучения модели.</p><p id="visit-model-note" class="form-note" hidden>Результат сохранится в журнале и попадёт в сравнение с расчётом по микрозоне.</p><p id="visit-draft-note" class="form-note" role="status"></p><p id="visit-status" role="status"></p><div class="visit-save-actions"><button id="visit-save-local" type="button" class="secondary">Сохранить черновик</button><button id="visit-submit" type="submit" class="primary">Отправить в журнал</button></div></form></dialog>
+<dialog id="visit-dialog" aria-labelledby="visit-dialog-title">
+  <form id="visit-form">
+    <div class="dialog-heading">
+      <h2 id="visit-dialog-title">Записать осмотр</h2>
+      <button type="button" id="close-visit" class="close-button" aria-label="Закрыть форму">×</button>
+    </div>
+    <div id="visit-preview-note" class="preview-note" hidden>Это учебный просмотр. Записать результат можно после осмотра.</div>
+    <p id="visit-place-label" class="muted"></p>
+    <fieldset id="visit-moisture" class="visit-moisture" hidden>
+      <legend>Влажность почвы</legend>
+      <p id="visit-moisture-help" class="form-note">Измерьте обе точки на одной глубине. Запишите влажность в процентах объёма.</p>
+      <details id="visit-radar-details" class="visit-details">
+        <summary>Где измерить</summary>
+        <p id="visit-radar-dates" class="form-note"></p>
+        <svg id="visit-radar-scheme" viewBox="0 0 320 180" role="img" aria-label="Схема поля с точками A и B" hidden></svg>
+        <ul id="visit-radar-points" class="visit-radar-points" aria-label="Координаты точек замера"></ul>
+      </details>
+      <label class="visit-moisture-depth">Общая глубина, см
+        <input id="visit-moisture-depth" inputmode="decimal" maxlength="12" aria-describedby="visit-moisture-help visit-moisture-error">
+      </label>
+      <div class="visit-moisture-grid">
+        <label>Точка A, %
+          <input id="visit-moisture-a" inputmode="decimal" maxlength="12" aria-describedby="visit-moisture-help visit-moisture-error">
+        </label>
+        <label>Точка B, %
+          <input id="visit-moisture-b" inputmode="decimal" maxlength="12" aria-describedby="visit-moisture-help visit-moisture-error">
+        </label>
+      </div>
+      <p id="visit-moisture-error" class="form-note" role="alert"></p>
+    </fieldset>
+    <label>Результат
+      <select id="visit-outcome" required>
+        <option value="">Выберите результат</option>
+        <option value="observed_change">Заметил изменения</option>
+        <option value="nothing_notable">Всё как обычно</option>
+        <option value="unclear">Пока неясно</option>
+        <option value="not_checked">Проверить не удалось</option>
+      </select>
+    </label>
+    <label>Заметка <span id="visit-notes-optional" class="optional" hidden>необязательно</span>
+      <textarea id="visit-notes" required rows="3" maxlength="10000" placeholder="Например: в низине почва влажная, выше — сухая."></textarea>
+    </label>
+    <details id="visit-identity" class="visit-details">
+      <summary>Кто и когда осматривал <span id="visit-identity-summary" class="optional"></span></summary>
+      <div class="two-fields">
+        <label>Имя<input id="visit-actor" required maxlength="120" autocomplete="name"></label>
+        <label>Дата и время · Москва<input id="visit-time" required type="datetime-local" min="2000-01-01T00:00"></label>
+      </div>
+      <button id="visit-now" type="button" class="text-button">Подставить текущее время</button>
+    </details>
+    <details id="visit-decision" class="visit-details">
+      <summary>Следующий шаг <span class="optional">необязательно</span></summary>
+      <label>Что сделать после осмотра <span class="optional">необязательно</span>
+        <textarea id="visit-follow-up" rows="2" maxlength="2000" placeholder="Что проверить повторно и когда?"></textarea>
+      </label>
+    </details>
+    <section class="visit-attachments" aria-labelledby="visit-photo-label">
+      <h3 id="visit-photo-label">Фото <span class="optional">необязательно</span></h3>
+      <div class="visit-controls">
+        <button id="visit-camera-button" type="button" class="secondary">Сделать фото</button>
+        <button id="visit-album-button" type="button" class="text-button">Выбрать из альбома</button>
+      </div>
+      <input id="visit-camera" type="file" accept="image/jpeg,image/png,image/webp" capture="environment" hidden>
+      <input id="visit-photos" type="file" multiple accept="image/jpeg,image/png,image/webp" hidden>
+      <div id="photo-preview" class="photo-preview"></div>
+      <p id="visit-photo-status" class="form-note" role="status"></p>
+    </section>
+    <details id="visit-location" class="visit-details">
+      <summary>Точка осмотра <span class="optional">необязательно</span></summary>
+      <div class="visit-controls">
+        <button id="visit-device-point" type="button" class="secondary">Использовать GPS</button>
+        <button id="visit-scheme-toggle" type="button" class="text-button" aria-expanded="false" aria-controls="visit-scheme-panel" hidden>Указать на схеме</button>
+      </div>
+      <div id="visit-scheme-panel" class="visit-scheme-panel" hidden>
+        <p id="visit-scheme-help" class="form-note">Нажмите на место внутри поля. Стрелки перемещают метку, Enter закрепляет точку.</p>
+        <button id="visit-scheme" type="button" aria-label="Указать точку на схеме поля" aria-describedby="visit-scheme-help">
+          <svg id="visit-scheme-picture" viewBox="0 0 320 180" aria-hidden="true"></svg>
+        </button>
+        <p class="form-note">Схема поля приблизительная.</p>
+      </div>
+      <details id="visit-coordinates" class="visit-details">
+        <summary>Ввести координаты вручную</summary>
+        <div class="two-fields">
+          <label>Широта<input id="visit-latitude" inputmode="decimal" placeholder="45,12345" maxlength="18" aria-describedby="visit-point-status"></label>
+          <label>Долгота<input id="visit-longitude" inputmode="decimal" placeholder="39,12345" maxlength="18" aria-describedby="visit-point-status"></label>
+        </div>
+        <button id="visit-apply-coordinates" class="secondary" type="button">Добавить координаты</button>
+      </details>
+      <p id="visit-point-status" class="form-note" role="status"></p>
+      <button id="visit-remove-point" class="text-button" type="button" hidden>Убрать точку</button>
+    </details>
+    <label class="confirmation"><input id="visit-confirm" type="checkbox" required> Подтверждаю, что это запись реального выезда.</label>
+    <p id="visit-model-note" class="form-note" hidden>Результат сохранится в журнале и попадёт в сравнение с расчётом по микрозоне.</p>
+    <p id="visit-draft-note" class="form-note" role="status"></p>
+    <p id="visit-status" role="status"></p>
+    <div class="visit-save-actions">
+      <button id="visit-submit" type="submit" class="primary">Сохранить осмотр</button>
+      <button id="visit-save-local" type="button" class="secondary">Сохранить черновик</button>
+    </div>
+  </form>
+</dialog>
 <dialog id="records-dialog" aria-labelledby="records-title"><div class="dialog-heading"><div><p class="eyebrow">ДАННЫЕ УЧЁТА · БЕЗ ПОВТОРНОГО ВВОДА</p><h2 id="records-title">Загрузить выгрузку из учёта</h2></div><button type="button" class="close-button" id="close-records" aria-label="Закрыть загрузку">×</button></div>
   <p class="records-lead" id="records-general-help">Загрузите таблицу CSV с культурами, датами сева и фаз, обработками и прошлыми очагами. В столбце «обводка» укажите код контура хозяйства.</p>
   <p class="records-lead" id="records-field20-help" hidden>Для поля №20 укажите A20-862 в столбце «обводка». В строке «поле» заполните культуру, фактическую дату сева, фазу и дату наблюдения. В строках «обработка» укажите дату и вид. Если хозяйство подтвердило отсутствие фунгицида, укажите «без фунгицида» и дату подтверждения.</p>
