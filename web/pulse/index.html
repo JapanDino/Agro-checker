@@ -1,0 +1,76 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; font-src 'self'; connect-src 'self'">
+<title>Сегодня · AgroPulse</title>
+<link rel="stylesheet" href="pulse.css">
+<script src="sample-data.js" defer></script>
+<script src="today.js" defer></script>
+</head>
+<body>
+<a class="skip-link" href="#main">Перейти к содержимому</a>
+<nav class="rail" aria-label="Разделы">
+  <span class="rail-logo" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M3 12h4l2-5 4 10 2-5h6"/></svg></span>
+  <a class="rail-link" href="#today" aria-current="page">
+    <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M2 12h2M20 12h2M5 5l1.5 1.5M17.5 17.5 19 19M5 19l1.5-1.5M17.5 6.5 19 5"/></svg>
+    <span>Сегодня</span></a>
+  <a class="rail-link" href="#map">
+    <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 6l6-3 6 3 6-3v15l-6 3-6-3-6 3z"/><path d="M9 3v15M15 6v15"/></svg>
+    <span>Карта</span></a>
+  <a class="rail-link" href="#trips">
+    <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 4H5v17h14V4h-3M8 2h8v4H8z"/><path d="m9 14 2 2 4-5"/></svg>
+    <span>Выезды</span></a>
+  <a class="rail-link" href="#journal">
+    <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 11a9 9 0 1 1 2 7M3 4v7h7"/><path d="M12 7v6l4 2"/></svg>
+    <span>Журнал</span></a>
+</nav>
+
+<header class="topbar">
+  <strong class="brand">AgroPulse</strong>
+  <span class="farm" id="farm-name">Загружаем…</span>
+  <span class="chip chip-check" id="data-badge" hidden>Пример данных</span>
+  <button type="button" class="btn btn-soft" id="refresh">Обновить расчёт</button>
+</header>
+
+<main id="main" class="layout">
+  <section class="queue" aria-labelledby="page-title">
+    <div class="page-head">
+      <p class="eyebrow" id="page-date"></p>
+      <h1 id="page-title">Что проверить сегодня</h1>
+    </div>
+
+    <div class="summary" id="summary" aria-live="polite"></div>
+
+    <div class="queue-head">
+      <h2>Очередь осмотра</h2>
+      <p class="muted">Фаза × часы влажного листа × защита. Решение об осмотре и обработке — за агрономом.</p>
+    </div>
+    <ol class="field-list" id="field-list"></ol>
+
+    <div class="trip" id="trip" hidden>
+      <p><strong id="trip-count">0</strong> в выезде: <span id="trip-fields"></span></p>
+      <button type="button" class="btn btn-primary" id="trip-clear">Очистить выезд</button>
+    </div>
+  </section>
+
+  <aside class="side">
+    <section class="card" aria-labelledby="map-title">
+      <p class="eyebrow" id="map-title">Карта хозяйства</p>
+      <svg class="farm-map" id="farm-map" viewBox="0 0 304 190" role="img" aria-label="Схема полей хозяйства"></svg>
+      <ul class="legend">
+        <li><i class="dot dot-risk"></i>Риск</li>
+        <li><i class="dot dot-check"></i>Проверить</li>
+        <li><i class="dot dot-normal"></i>Норма</li>
+      </ul>
+    </section>
+    <section class="card" aria-labelledby="weather-title">
+      <p class="eyebrow" id="weather-title">Погода на 3 дня</p>
+      <dl class="weather" id="weather"></dl>
+      <p class="caption" id="weather-source"></p>
+    </section>
+  </aside>
+</main>
+</body>
+</html>
